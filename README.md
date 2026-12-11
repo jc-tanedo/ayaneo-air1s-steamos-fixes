@@ -1,79 +1,24 @@
-# AYANEO Air 1S fixes for SteamOS
+<h1 align="center">AYANEO Air 1S · SteamOS Fixes</h1>
+<p align="center">Built-in speakers, motion aiming, joystick lighting, and native power controls for Gaming Mode.</p>
+<p align="center"><strong>Tested on the Ryzen 7 7840U Air 1S with SteamOS 3.9.8</strong></p>
 
-| Fix | What it enables |
-| --- | --- |
-| **Audio** | Sound from the built-in speakers. Requires a one-time firmware download from AYANEO. |
-| **TDP Controls** | Steam's native 5–20 W power-limit slider in Gaming Mode for the Ryzen 7 7840U model. |
-| **Battery Charging Limit** | A maximum charge percentage you can set in Gaming Mode. |
-| **Gyro Controls** | Motion aiming through Steam Input on the Ryzen 7 7840U model. |
-| **Controller Buttons** | The AYANEO button opens Steam. The extra left and right top buttons appear as L4 and R4. |
-| **Joystick Lights** | Color, brightness, and on/off in the stock Gaming Mode menu. Active charging takes priority with a red indicator. |
-| **Hostname** | Optionally name the handheld `air1s` on the network and in the terminal prompt. |
-| **Thrustmaster Wheels** | Optional USB racing wheel force feedback with `hid-tmff2`. |
-| **LAVD CPU Scheduler** | Optional CPU scheduling for games using the SteamOS-provided `scx_lavd` in autopilot mode. |
-| **Decky Loader** | Optional plugin menu in Gaming Mode’s Quick Access panel. |
-| **NPU Scaling** | Experimental NPU Nearest and NPU-assisted FSR 1 for 720p SDR games on the 7840U. Requires Decky Loader. |
+## Contents
 
-Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8. See the [SteamOS feature gap report](docs/steamos-feature-gaps.md) for the native LAVD verification and display-off download findings.
+[Install](#install) · [Gaming Mode controls](#gaming-mode-controls) · [Optional and experimental fixes](#optional-and-experimental-fixes) · [Updates and removal](#updates-and-removal) · [Troubleshooting](#troubleshooting) · [Credits](#credits)
 
 ## Install
 
-1. In **Desktop Mode**, open Konsole and clone this repo.
+**1. Open Konsole in Desktop Mode** and clone the repository.
 
-   ```bash
-   git clone https://github.com/jc-tanedo/ayaneo-air1s-steamos-fixes.git
-   cd ayaneo-air1s-steamos-fixes
-   ```
+```bash
+git clone https://github.com/jc-tanedo/ayaneo-air1s-steamos-fixes.git
+cd ayaneo-air1s-steamos-fixes
+```
 
-2. If you're installing Audio, follow **Get the audio firmware** below. First-time driver and gyro backport builds need internet access.
-
-3. Run `bash install.sh`. On a fresh install, the six **Recommended** hardware fixes start checked and new **Optional** and **Experimental** items start unchecked. On later runs the installer checks the fixes it finds on your handheld, including those installed with an older version. An existing Decky installation or Air 1S scaler plugin also starts checked.
-
-   Use **↑/↓** to move and **Enter** or **Space** to toggle a fix. **Tab** jumps to **Apply selection**. Activate it to install or refresh checked fixes and remove utility-managed fixes you unchecked. **Uninstall all** clears the checkboxes so you can review or edit the selection before applying. **Esc** cancels. Konsole asks for your SteamOS sudo password when you apply. If you need to set one, run `passwd` first.
-
-4. Reboot if you installed Audio, then return to Gaming Mode. TDP is under **Quick Access → Performance → Thermal Power (TDP) Limit**. The battery charge limit is in power settings, and **Joystick Lights** is under **Settings → Customization**. The controller briefly reconnects when you install Gyro Controls or Controller Buttons.
+**2. Get the firmware if you want speaker audio.** The installer can reuse a verified copy already on your Air 1S. For a fresh install, extract the file from AYANEO’s driver package before continuing.
 
 <details>
-<summary><strong>Decky Loader and experimental NPU Scaling</strong></summary>
-
-Select **Optional → Decky Loader** to add the plugin menu to Quick Access. Selecting **Experimental → NPU Scaling** checks Decky automatically. Clearing NPU Scaling keeps Decky selected. Clearing Decky also clears NPU Scaling. Review the changes and choose **Apply selection**.
-
-Highlight the checked **Decky Loader** row and use **← / →** to choose how Apply handles it.
-
-| Mode | What Apply does |
-| --- | --- |
-| **Install once** | Installs stable Decky on a handheld without it. Future installer runs treat it as external. |
-| **Keep external** | Uses the existing loader for NPU Scaling. Unchecking Decky or choosing **Uninstall all** keeps its executable, service, plugins and settings. This is the default for existing copies without an installer receipt. |
-| **Manage stable** | Installs or updates to the latest stable Decky release. This is the default for a new Decky installation. |
-| **Manage prerelease** | Follows Decky’s preview channel, including stable releases published on that channel. |
-
-Choosing a managed mode for an external copy hands its updates and removal to this installer. Each Apply checks GitHub for the selected channel. If the installed release matches, Decky keeps running. Switching back to stable can install an earlier stable version.
-
-To hand management back, leave Decky checked, choose **Keep external**, and apply. To remove a managed loader, uncheck **Decky Loader** and apply. Your plugins and settings stay in `~/homebrew`.
-
-**Before selecting NPU Scaling**, prepare the Phoenix accelerator on the 7840U. The tested SteamOS image ships Gamescope `3.16.30.2-2`. If you already enabled direct NPU commands for the scaler trial, skip this step. On a fresh installation, boot once with `amd_iommu=off` removed from the default GRUB entry for that boot. In Desktop Mode run `sudo python3 experiments/npu-scaler/npu-boot.py enable` from the clone. The helper saves the original configuration for the current SteamOS image. [Boot preparation and restoration](experiments/npu-scaler/README.md#prepare-the-npu-on-this-steamos-image)
-
-**Apply NPU Scaling in Desktop Mode.** The first build needs internet, Podman and space for the compiler and Gamescope SDK images. Subsequent runs reuse the prepared bundle. To use a build made on another computer, load its runtime image into the deck user’s Podman storage and run `AIR1S_NPU_BUNDLE=/path/to/built-bundle bash install.sh`. [Build instructions](experiments/npu-scaler/README.md#build-the-trial-and-copy-it-to-the-handheld)
-
-Return to Gaming Mode, launch a 1280×720 SDR game on the built-in 1080p display, and open **Quick Access → Decky → Air 1S NPU Scaler**. The slider offers **Steam**, **Nearest** and **FSR 1**. A late NPU result falls back to a full-screen stretch of the current frame.
-
-The installer’s session launcher persists across reboots and starts stock Gamescope if its package version changes or the accelerator is unavailable. Recheck the boot settings after a SteamOS update. To remove the scaler, uncheck **NPU Scaling**, apply and re-enter Gaming Mode. This removes the scaler plugin, managed bundle and launcher. The separately prepared NPU boot settings and Podman images remain available. To undo the boot change, run `sudo python3 experiments/npu-scaler/npu-boot.py restore` on the matching image and reboot.
-
-</details>
-
-<details>
-<summary><strong>What gets removed?</strong></summary>
-
-Uninstalling a fix removes its boot services, rebuild timers, update rules and project-owned files. Gyro Controls and Controller Buttons can be removed independently. Removing Battery Charging Limit releases a charging pause owned by the fix and clears its saved limit. Removing Joystick Lights clears its saved color and returns control to the handheld firmware.
-
-Reboot after removing Audio to clear the running speaker route. The installer keeps your original firmware download and leaves pre-existing or untracked firmware under `/usr/lib/firmware/` in place. Removing Hostname restores the previous name if the current name is still `air1s`. Older installer versions did not save the previous name, so those installations use `steamdeck` as the fallback.
-
-After you apply an empty selection, later runs start with every option unchecked.
-
-</details>
-
-<details>
-<summary><strong>Get the audio firmware</strong></summary>
+<summary><strong>Audio firmware download and extraction</strong></summary>
 
 Download the official Windows driver ZIP and open it in Archive Manager. [Download AYANEO_AIR_1S.zip](https://ayaneo-1305909189.cos.accelerate.myqcloud.com/ayaneo_com/download/2024/AYANEO_AIR_1S.zip)
 
@@ -91,23 +36,38 @@ bsdtar -xOf "$HOME/Downloads/AYANEO_AIR_1S.zip" \
   > firmware/awinic_smartk_acf.bin
 ```
 
-The installer verifies SHA-256 `d29703932b73a6588c131ea20d0f2d2cf76221018aa179984a758da2982dab15`. It can reuse a verified copy from an existing installation. Git ignores the locally extracted firmware.
+The installer verifies SHA-256 `d29703932b73a6588c131ea20d0f2d2cf76221018aa179984a758da2982dab15`. Git ignores the locally extracted firmware.
 
 </details>
 
+**3. Run the installer** as your usual SteamOS user. First-time driver and gyro backport builds need internet access. Have your sudo password ready for Apply. You can set one in Konsole with `passwd`.
+
+```bash
+bash install.sh
+```
+
+Use <kbd>↑</kbd> / <kbd>↓</kbd> to move, <kbd>Enter</kbd> or <kbd>Space</kbd> to toggle, and <kbd>Tab</kbd> to reach **Apply selection**. <kbd>Esc</kbd> cancels.
+
+> [!IMPORTANT]
+> Review the checkboxes before applying. On a fresh install, the six **Recommended** fixes start checked. Later runs preselect detected fixes. Apply installs or refreshes checked fixes and removes previously installed, utility-managed fixes you uncheck.
+
+**4. Return to Gaming Mode.** Reboot first if you installed Audio. The controller briefly reconnects when Gyro Controls or Controller Buttons are installed.
+
+## Gaming Mode controls
+
+These are the six **Recommended** fixes.
+
+| Fix | Where to use it |
+| --- | --- |
+| **Audio** | Play a game through the built-in speakers after reboot. |
+| **TDP Controls** | **Quick Access → Performance → Thermal Power (TDP) Limit** sets the APU limit from 5 to 20 W on battery or AC. |
+| **Battery Charging Limit** | **Settings → Power** sets the maximum charge percentage. |
+| **Gyro Controls** | Open a game’s **controller icon → Edit Layout → Gyro** and select **Gyro to Mouse**. |
+| **Controller Buttons** | The AYANEO button opens Steam. Map the extra left and right top buttons as **L4** and **R4** under **Edit Layout → Buttons → Back Grips**. |
+| **Joystick Lights** | **Settings → Customization → Joystick Lights** sets ring color and brightness. Active charging turns both rings red. |
+
 <details>
-<summary><strong>TDP Controls and SteamOS updates</strong></summary>
-
-The TDP service publishes the `TdpLimit1` interface through SteamOS Manager and applies the requested limit using RyzenAdj and `ryzen_smu`. The range is 5–20 W on battery and on AC. If a game used a higher limit with an older version, reopen Gaming Mode after updating and adjust that game's profile within the new range.
-
-On the tested handheld, measured APU draw under the same CPU workload followed the selected cap at both 8 W and 15 W.
-
-Audio and TDP Controls cache modules by kernel version. After a SteamOS update, they reuse a matching cache entry or rebuild from Valve's signed headers and tools. A rebuild needs internet access and available headers for the new kernel. If the slider has yet to appear after a TDP rebuild, re-enter Gaming Mode to refresh Steam's controls.
-
-</details>
-
-<details>
-<summary><strong>How Battery Charging Limit works</strong></summary>
+<summary><strong>Battery charging thresholds during use and sleep</strong></summary>
 
 Select a maximum charge level in Gaming Mode. Charging stays unrestricted until you pick a percentage. The service remembers your setting across reboots and SteamOS updates. Battery Charging Limit can be installed by itself and needs no firmware download or driver build.
 
@@ -116,7 +76,7 @@ While SteamOS is awake and the charger is plugged in, the service pauses chargin
 </details>
 
 <details>
-<summary><strong>Set up gyro aiming and the extra buttons</strong></summary>
+<summary><strong>Gyro filtering, trigger dampening and button testing</strong></summary>
 
 Open a game in your Gaming Mode Library and select the **controller icon → Edit Layout**.
 
@@ -130,7 +90,7 @@ On affected InputPlumber versions, the gyro installer builds the backport in a P
 </details>
 
 <details>
-<summary><strong>Joystick Lights and charging</strong></summary>
+<summary><strong>Joystick lighting during charging and after reboot</strong></summary>
 
 Open **Steam → Settings → Customization → Joystick Lights** in Gaming Mode to set a solid color, brightness, or on/off for both rings. The rings turn red during active charging and return to your selected settings when charging pauses or stops, including at your charge limit.
 
@@ -138,8 +98,29 @@ The installer remembers your lighting settings across reboots. After a SteamOS u
 
 </details>
 
+## Optional and experimental fixes
+
+These start unchecked on a fresh install. An existing Decky installation or Air 1S scaler plugin starts checked when detected.
+
+| Installer option | What it adds |
+| --- | --- |
+| **Hostname** | Names the handheld `air1s` on the network and in Konsole. |
+| **Thrustmaster Wheels** | USB racing wheel force feedback through `hid-tmff2`. |
+| **LAVD CPU Scheduler** | Uses SteamOS’s native scheduler selection to run `scx_lavd` in autopilot mode. |
+| **Decky Loader** | Adds the Decky plugin menu to Quick Access. |
+| **NPU Scaling** · Experimental | Adds Nearest and NPU-assisted FSR 1 for 720p SDR games. Requires Decky Loader and NPU boot preparation. |
+
 <details>
-<summary><strong>Set up a Thrustmaster racing wheel</strong></summary>
+<summary><strong>Set the hostname or show Restart Steam in the Power menu</strong></summary>
+
+Turn on **Steam → Settings → System → Enable Developer Mode** to make **Restart Steam** available in the stock **Steam → Power** menu. Restart Steam reloads the client without rebooting SteamOS. [Valve's Developer Mode instructions](https://partner.steamgames.com/doc/steamhardware/loadgames)
+
+Select **Hostname** in the installer to set the system name to `air1s` and preserve it across SteamOS updates. Open a new Konsole window to see the updated prompt. The previous name may remain in other devices' network caches until they refresh.
+
+</details>
+
+<details>
+<summary><strong>Connect, configure or remove a Thrustmaster wheel</strong></summary>
 
 1. Unplug the wheel. In the installer, check **Optional → Thrustmaster Wheels** and activate **Apply selection**. The first install downloads pinned driver sources and Valve’s signed build packages.
 2. Reboot, then plug the wheel into the dock or handheld. In a game with wheel support, select the wheel and enable force feedback. If the game ignores wheel input, try disabling Steam Input for that game.
@@ -152,35 +133,84 @@ After a SteamOS update, the rebuild timer restores the modules for the running k
 </details>
 
 <details>
-<summary><strong>Use the LAVD CPU scheduler</strong></summary>
+<summary><strong>Enable LAVD and verify the active scheduler</strong></summary>
 
 Check **Optional → LAVD CPU Scheduler** and apply. The installer migrates its earlier standalone service to SteamOS Manager’s native scheduler selector, enables the packaged `scx.service` at boot and supplies `--autopilot` in a service drop-in. An independently managed scheduler is preserved. Check the selection with `steamosctl get-cpu-scheduler` and the attached scheduler with `cat /sys/kernel/sched_ext/root/ops`. Unchecking LAVD removes the managed override and returns to stock scheduling.
 
 </details>
 
 <details>
-<summary><strong>Restart Steam and the system hostname</strong></summary>
+<summary><strong>Decky Loader ownership and release channels</strong></summary>
 
-Turn on **Steam → Settings → System → Enable Developer Mode** to make **Restart Steam** available in the stock **Steam → Power** menu. Restart Steam reloads the client without rebooting SteamOS. [Valve's Developer Mode instructions](https://partner.steamgames.com/doc/steamhardware/loadgames)
+Select **Optional → Decky Loader** to add the plugin menu to Quick Access. Selecting **Experimental → NPU Scaling** checks Decky automatically. Clearing NPU Scaling keeps Decky selected. Clearing Decky also clears NPU Scaling. Review the changes and choose **Apply selection**.
 
-Select **Hostname** in the installer to set the system name to `air1s` and preserve it across SteamOS updates. Open a new Konsole window to see the updated prompt. The previous name may remain in other devices' network caches until they refresh.
+Highlight the checked **Decky Loader** row and use **← / →** to choose how Apply handles it.
+
+| Mode | What Apply does |
+| --- | --- |
+| **Install once** | Installs stable Decky on a handheld without it. Future installer runs treat it as external. |
+| **Keep external** | Uses the existing loader for NPU Scaling. Unchecking Decky or choosing **Uninstall all** keeps its executable, service, plugins and settings. This is the default for existing copies without an installer receipt. |
+| **Manage stable** | Installs or updates to the latest stable Decky release. This is the default for a new Decky installation. |
+| **Manage prerelease** | Follows Decky’s preview channel, including stable releases published on that channel. |
+
+Choosing a managed mode for an external copy hands its updates and removal to this installer. Each Apply checks GitHub for the selected channel. If the installed release matches, Decky keeps running. Switching back to stable can install an earlier stable version.
+
+To hand management back, leave Decky checked, choose **Keep external**, and apply. To remove a managed loader, uncheck **Decky Loader** and apply. Your plugins and settings stay in `~/homebrew`.
 
 </details>
 
 <details>
-<summary><strong>System changes and troubleshooting</strong></summary>
+<summary><strong>NPU Scaling setup, controls and removal</strong></summary>
 
-| Fix | System changes |
-| --- | --- |
-| Audio | Installs the `snd-soc-aw87xxx` module when needed, adds `aw87xxx_acf_air1s.bin` to `/usr/lib/firmware/`, and sets the Realtek ALC269VB speaker pin `0x1a` to `0x90170110` at boot. The audio recovery files live in `/etc/ayaneo-air1s-audio/`. |
-| TDP Controls | Builds RyzenAdj and `ryzen_smu`, installs the bridge in `/etc/ayaneo-air1s-tdp/`, and adds a SteamOS Manager remote, a system D-Bus policy, and systemd services for TDP control and rebuilding. |
-| Battery Charging Limit | Installs the `BatteryChargeLimit1` bridge and saved setting under `/etc/ayaneo-air1s-battery/`, plus a SteamOS Manager remote, a system D-Bus policy, and `ayaneo-air1s-battery.service`. The service uses the existing `ayaneo_ec` driver's `charge_behaviour` control. |
-| Gyro Controls and Controller Buttons | Installs the selected input fixes under `/etc/ayaneo-air1s-input/` and adds an InputPlumber service override. Gyro builds are cached by InputPlumber version and refreshed by `ayaneo-air1s-gyro-rebuild.timer`. The button profile is generated from the stock profile at service startup. An existing custom Air 1S profile takes precedence. |
-| Joystick Lights | Installs the LED module, saved color and brightness, and rebuild tools under `/etc/ayaneo-air1s-led/`. Registers a Steam-compatible, three-channel LED device and starts a kernel rebuild timer. |
-| Hostname | Updates `/etc/hostname` through systemd's `hostnamectl`. |
-| Thrustmaster Wheels | Keeps pinned source and a per-kernel build cache in `/etc/ayaneo-air1s-wheel/`. Installs three modules in the kernel’s `updates/ayaneo-air1s-wheel/` directory, a wheel-specific hidraw access rule, module-loading rules, and a rebuild timer. The worker temporarily unlocks the OS image when needed and restores its read-only setting. |
-| LAVD CPU Scheduler | Uses SteamOS Manager and an autopilot drop-in for the distribution’s `scx.service`. Preserves the drop-in and boot enablement across OS updates. |
-| System-level fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
+**Before selecting NPU Scaling**, prepare the Phoenix accelerator on the 7840U. The tested SteamOS image ships Gamescope `3.16.30.2-2`. If you already enabled direct NPU commands for the scaler trial, skip this step. On a fresh installation, boot once with `amd_iommu=off` removed from the default GRUB entry for that boot. In Desktop Mode run `sudo python3 experiments/npu-scaler/npu-boot.py enable` from the clone. The helper saves the original configuration for the current SteamOS image. [Boot preparation and restoration](experiments/npu-scaler/README.md#prepare-the-npu-on-this-steamos-image)
+
+**Apply NPU Scaling in Desktop Mode.** The first build needs internet, Podman and space for the compiler and Gamescope SDK images. Subsequent runs reuse the prepared bundle. To use a build made on another computer, load its runtime image into the deck user’s Podman storage and run `AIR1S_NPU_BUNDLE=/path/to/built-bundle bash install.sh`. [Build instructions](experiments/npu-scaler/README.md#build-the-trial-and-copy-it-to-the-handheld)
+
+Return to Gaming Mode, launch a 1280×720 SDR game on the built-in 1080p display, and open **Quick Access → Decky → Air 1S NPU Scaler**. The slider offers **Steam**, **Nearest** and **FSR 1**. A late NPU result falls back to a full-screen stretch of the current frame.
+
+The installer’s session launcher persists across reboots and starts stock Gamescope if its package version changes or the accelerator is unavailable. Recheck the boot settings after a SteamOS update. To remove the scaler, uncheck **NPU Scaling**, apply and re-enter Gaming Mode. This removes the scaler plugin, managed bundle and launcher. The separately prepared NPU boot settings and Podman images remain available. To undo the boot change, run `sudo python3 experiments/npu-scaler/npu-boot.py restore` on the matching image and reboot.
+
+</details>
+
+## Updates and removal
+
+To update, open Konsole in the existing clone and run these commands. Review your selected fixes before applying.
+
+```bash
+git pull --ff-only
+bash install.sh
+```
+
+To remove a managed fix, uncheck it and apply. **Uninstall all** clears the checkboxes. Choose **Apply selection** to carry out the removals.
+
+<details>
+<summary><strong>TDP range, kernel rebuilds and SteamOS updates</strong></summary>
+
+The TDP service publishes the `TdpLimit1` interface through SteamOS Manager and applies the requested limit using RyzenAdj and `ryzen_smu`. The range is 5–20 W on battery and on AC. If a game used a higher limit with an older version, reopen Gaming Mode after updating and adjust that game's profile within the new range.
+
+On the tested handheld, measured APU draw under the same CPU workload followed the selected cap at both 8 W and 15 W.
+
+Audio and TDP Controls cache modules by kernel version. After a SteamOS update, they reuse a matching cache entry or rebuild from Valve's signed headers and tools. A rebuild needs internet access and available headers for the new kernel. If the slider has yet to appear after a TDP rebuild, re-enter Gaming Mode to refresh Steam's controls.
+
+</details>
+
+<details>
+<summary><strong>What uninstall removes and what it keeps</strong></summary>
+
+Uninstalling a fix removes its boot services, rebuild timers, update rules and project-owned files. Gyro Controls and Controller Buttons can be removed independently. Removing Battery Charging Limit releases a charging pause owned by the fix and clears its saved limit. Removing Joystick Lights clears its saved color and returns control to the handheld firmware.
+
+Reboot after removing Audio to clear the running speaker route. The installer keeps your original firmware download and leaves pre-existing or untracked firmware under `/usr/lib/firmware/` in place. Removing Hostname restores the previous name if the current name is still `air1s`. Older installer versions did not save the previous name, so those installations use `steamdeck` as the fallback.
+
+After you apply an empty selection, managed fixes start unchecked on later runs. An existing external Decky installation is detected again.
+
+</details>
+
+## Troubleshooting
+
+If a TDP slider or Joystick Lights menu is missing after a driver rebuild, re-enter Gaming Mode. A first build for a new kernel needs internet access and matching headers from Valve.
+
+<details>
+<summary><strong>Check power limits and service logs</strong></summary>
 
 View the current TDP range, TDP limit, and battery charge limit. A charge limit of `-1` means unrestricted charging.
 
@@ -203,10 +233,29 @@ sudo journalctl -b -u ayaneo-air1s-led.service -u ayaneo-air1s-led-rebuild.servi
 
 </details>
 
+<details>
+<summary><strong>Files, services and update rules installed by each fix</strong></summary>
+
+| Fix | System changes |
+| --- | --- |
+| Audio | Installs the `snd-soc-aw87xxx` module when needed, adds `aw87xxx_acf_air1s.bin` to `/usr/lib/firmware/`, and sets the Realtek ALC269VB speaker pin `0x1a` to `0x90170110` at boot. The audio recovery files live in `/etc/ayaneo-air1s-audio/`. |
+| TDP Controls | Builds RyzenAdj and `ryzen_smu`, installs the bridge in `/etc/ayaneo-air1s-tdp/`, and adds a SteamOS Manager remote, a system D-Bus policy, and systemd services for TDP control and rebuilding. |
+| Battery Charging Limit | Installs the `BatteryChargeLimit1` bridge and saved setting under `/etc/ayaneo-air1s-battery/`, plus a SteamOS Manager remote, a system D-Bus policy, and `ayaneo-air1s-battery.service`. The service uses the existing `ayaneo_ec` driver's `charge_behaviour` control. |
+| Gyro Controls and Controller Buttons | Installs the selected input fixes under `/etc/ayaneo-air1s-input/` and adds an InputPlumber service override. Gyro builds are cached by InputPlumber version and refreshed by `ayaneo-air1s-gyro-rebuild.timer`. The button profile is generated from the stock profile at service startup. An existing custom Air 1S profile takes precedence. |
+| Joystick Lights | Installs the LED module, saved color and brightness, and rebuild tools under `/etc/ayaneo-air1s-led/`. Registers a Steam-compatible, three-channel LED device and starts a kernel rebuild timer. |
+| Hostname | Updates `/etc/hostname` through systemd's `hostnamectl`. |
+| Thrustmaster Wheels | Keeps pinned source and a per-kernel build cache in `/etc/ayaneo-air1s-wheel/`. Installs three modules in the kernel’s `updates/ayaneo-air1s-wheel/` directory, a wheel-specific hidraw access rule, module-loading rules, and a rebuild timer. The worker temporarily unlocks the OS image when needed and restores its read-only setting. |
+| LAVD CPU Scheduler | Uses SteamOS Manager and an autopilot drop-in for the distribution’s `scx.service`. Preserves the drop-in and boot enablement across OS updates. |
+| System-level fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
+
+</details>
+
+For handheld efficiency measurements and the status of features outside the installer, see the [performance guide](docs/air1s-performance.md) and [SteamOS feature gap report](docs/steamos-feature-gaps.md). The report includes the fingerprint reader and suspend/resume trial.
+
 ## Credits
 
 <details>
-<summary><strong>Upstream projects, tools, and licenses</strong></summary>
+<summary><strong>Upstream projects, contributors and licenses</strong></summary>
 
 - **Audio** uses Awinic's AW87xxx driver as carried by ChimeraOS and OpenGamingCollective, including the Air 1S Realtek pin fix. The upstream discussion credits the original contributors and the Air 1S hardware test. [OpenGamingCollective audio patch](https://github.com/OpenGamingCollective/linux/pull/102) · [Driver provenance](driver/UPSTREAM.md) · [Linux HD Audio documentation](https://docs.kernel.org/sound/hd-audio/notes.html)
 - **Firmware** comes from AYANEO's Windows driver package. The Handheld Daemon community documented the device-specific firmware and checksum. [AYANEO driver guidance](https://ayaneo.com/article/821) · [Handheld Daemon firmware notes](https://github.com/hhd-dev/hwfirm)

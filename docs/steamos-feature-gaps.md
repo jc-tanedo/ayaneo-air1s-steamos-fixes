@@ -17,6 +17,12 @@ The tested client selects its thermal monitor by device ID and has no matching c
 
 **When to revisit.** Resume if Valve adds Air 1S thermal monitoring or exposes a supported way to supply the handheld’s temperature readings. On that build, check the client log after restart, then verify the stock prompt, thermal handling, sleep after completion, and TDP restoration on cancellation.
 
+## Gaming Mode fingerprint unlock — parked on 11 December 2026
+
+**Reader verified.** The Air 1S’s Chipsailing CS9711 (`2541:0236`) completed a 15-touch enrollment in an isolated trial using a community libfprint driver. The enrolled finger matched and a different finger was rejected. After a confirmed suspend and resume, the reader reopened and passed both checks using the same pre-sleep template. The trial held the template in memory and discarded it on exit. [CS9711 driver revision used in the trial](https://github.com/archeYR/libfprint-CS9711/commit/3c93fc2da6347624fc9c2d2f36a38fec64f99835)
+
+**When to revisit.** Resume work when Valve provides a supported way for the stock Gaming Mode lock screen to accept a fingerprint match. The tested configuration uses Steam’s PIN. The community Decky approach delegates the unlock decision to a plugin. Once Valve supports fingerprint authentication, verify that a match unlocks after wake, a mismatch keeps the device locked, and PIN entry works when the reader is unavailable. [Valve’s lock-screen documentation](https://www.steamdeck.com/en/news?p=149)
+
 ## Native LAVD follow-up
 
 Both SteamOS Manager and the kernel report LAVD. The packaged `scx.service` runs `scx_lavd --autopilot` and is enabled at boot.
@@ -37,7 +43,6 @@ Both SteamOS Manager and the kernel report LAVD. The packaged `scx.service` runs
 - **Automatic brightness.** Manual backlight control is exposed. The only IIO device found was the BMI260 motion sensor, and SteamOS returned no ambient-light interface. Establish whether this revision contains an accessible light sensor before pursuing automatic brightness. [Legion Go S sensor specifications](https://psref.lenovo.com/syspool/Sys/PDF/Legion/Legion_Go_S_8ARP1/Legion_Go_S_8ARP1_Spec.pdf)
 - **GPU profiles.** The configured GPU power-profile query fails because the driver’s `pp_power_profile_mode` file is absent. Separately, SteamOS and AMDGPU agree on an 800–2700 MHz manual clock range. The audit did not write a clock or verify the slider under load.
 - **BIOS delivery.** fwupd identifies updatable System Firmware, but the configured local metadata returned no releases for it. AYANEO documents a Windows update workflow for the AIR 1S. An integrated update path would require suitable vendor firmware and distribution support. [AYANEO’s BIOS instructions](https://ayaneo.com/article/821)
-- **Fingerprint.** USB enumerates a Chipsailing CS9711 (`2541:0236`). This image has no installed fprint package. Desktop enrollment and authentication are potential Air-specific features. Gaming Mode lock-screen integration would need separate investigation. [Upstream libfprint devices](https://fprint.freedesktop.org/supported-devices.html)
 - **Docking and audio.** AYANEO specifies video output through both USB-C ports. The external connectors were disconnected during this audit. External video, HDMI audio, hot-plug recovery and controller wake need a physical dock and monitor test. The earlier speaker, gyro, charge-limit and joystick-light work is documented in the project. [AYANEO hardware description](https://store.ayaneo.com/article/773) · [Existing fixes](../README.md)
 
 ## Reproduce the main read-only checks
