@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: GPL-2.0-only
+npu_description='720p to 1080p in Gaming Mode · requires Decky Loader'
+npu_blocker=
+npu_src="$project/experiments/npu-scaler"
+npu_root="$HOME/.local/share/ayaneo-air1s-npu-scaler"
+npu_plugin="$HOME/homebrew/plugins/air1s-npu-scaler"
+npu_drop="$HOME/.config/systemd/user/gamescope-session.service.d/99-ayaneo-air1s-npu.conf"
+npu_image=docker.io/library/air1s-npu-trial-runtime:local
+
+if [[ $(pacman -Q gamescope 2>/dev/null || :) != 'gamescope 3.16.30.2-2' ]]; then
+    npu_blocker='NPU Scaling requires the tested Gamescope 3.16.30.2-2 package.'
+elif ! command -v podman >/dev/null; then
+    npu_blocker='NPU Scaling requires Podman for the Phoenix NPU worker.'
+elif [[ ! -e /sys/module/amdxdna/parameters/force_cmdlist ]] || ! compgen -G '/sys/bus/pci/drivers/amdxdna/????:??:??.?' >/dev/null; then
+    npu_blocker='Prepare the Phoenix NPU boot settings first. See NPU Scaling in README.md.'
+elif [[ -L $npu_plugin || ( -e $npu_plugin && ! -f $npu_plugin/.air1s-npu-trial ) ]]; then
+    npu_blocker='A different plugin occupies the Air 1S NPU Scaler directory.'
+fi
+
+# Keep only the runtime payload in the managed bundle. Build scratch space and
+# cloned sources can be much larger and are only needed for the first build.
+prepare_npu() (
+    set -e
+    local gen build file input
+    local files=(query-npu air1s_buffers.so gamescope-npu fast.xclbin fast.insts fsr.xclbin fsr.insts
+                 decky/dist/index.js)
+    local sources=(check-npu.sh start-worker.sh frame-trial.py npu-worker.py session-gamescope
+                   decky/main.py decky/plugin.json decky/package.json)
+    # Hash only build inputs so editing a README does not trigger recompilation.
+    gen=$(cd "$npu_src" && sha256sum -- "${sources[@]}" build*.sh build-*.py compile-stripe.py \
+        *.cc query-npu.c *Dockerfile gamescope-npu.patch decky/{pnpm-lock.yaml,rollup.config.js,tsconfig.json,src/index.tsx} | sha256sum)
+    gen=${gen%% *}
+    mkdir -p -- "$npu_root"
+    local bundle="$npu_root/bundle-$gen"
+    if [[ -s $npu_root/session/bundle ]]; then
+        local active
+        IFS= read -r active < "$npu_root/session/bundle"
+        if [[ $active == "$npu_root/bundle-$gen" || $active == "$npu_root/bundle-$gen."* ]]; then bundle=$active; fi
+    fi
+    input=${AIR1S_NPU_BUNDLE:-}
+    if [[ -n $input ]]; then
+        input=$(realpath -e -- "$input")
+        podman image exists "$npu_image" || { echo 'Load the matching NPU runtime image into Podman first.' >&2; return 1; }
+    fi
+    if [[ -f $bundle/complete ]] && podman image exists "$npu_image"; then
+        local reuse=yes
+        for file in "${files[@]}" "${sources[@]}"; do
+            [[ -s $bundle/$file ]] || reuse=no
+        done
+        if [[ -n $input ]]; then
+            for file in "${files[@]}"; do cmp -s "$input/$file" "$bundle/$file" || reuse=no; done
+        fi
+        if [[ $reuse == yes ]]; then
+            printf '%s\n' "$bundle" > "$work/npu-bundle"
+            return
+        fi
+    fi
+    build=$(mktemp -d "$npu_root/.build.XXXXXXXX")
+    trap 'rm -rf -- "$build"' EXIT
+    if [[ -z $input ]]; then
+        input="$build/output"
+        AIR1S_BUILD_ENGINE=podman bash "$npu_src/build.sh" "$input"
+        AIR1S_BUILD_ENGINE=podman bash "$npu_src/build-gamescope.sh" "$input" /usr/share/pacman/keyrings
+    fi
+    for file in "${files[@]}"; do
+        [[ -s $input/$file ]] || { printf 'Missing NPU bundle file: %s\n' "$file" >&2; return 1; }
+        install -D -m 0644 -- "$input/$file" "$build/payload/$file"
+    done
+    for file in "${sources[@]}"; do
+        install -D -m 0644 -- "$npu_src/$file" "$build/payload/$file"
+    done
+    chmod 0755 "$build/payload"/{check-npu.sh,start-worker.sh,query-npu,gamescope-npu,session-gamescope}
+    "$build/payload/check-npu.sh"
+    "$build/payload/gamescope-npu" --help 2>&1 | grep 'npu-fsr' >/dev/null
+    touch "$build/payload/complete"
+    if [[ -e $bundle ]]; then
+        bundle=$(mktemp -d "$npu_root/bundle-$gen.XXXXXXXX")
+    fi
+    mv -T -- "$build/payload" "$bundle"
+    printf '%s\n' "$bundle" > "$work/npu-bundle"
+)
+
+check_npu_driver() {
+    if [[ $(sudo -n cat /sys/module/amdxdna/parameters/force_cmdlist) != N ]]; then
+        echo 'Enable direct NPU commands using the boot preparation in README.md, then apply again.' >&2
+        return 1
+    fi
+}
+
+install_npu() {
+    local bundle
+    IFS= read -r bundle < "$work/npu-bundle"
+    if decky_external && ! systemctl is-active --quiet "$decky_unit"; then
+        sudo -n systemctl start "$decky_unit"
+    fi
+    bash "$npu_src/trial-qam.sh" --install "$bundle"
+}
+
+remove_npu() {
+    local args=(--uninstall)
+    if decky_external; then args+=(--keep-loader-running); fi
+    bash "$npu_src/trial-qam.sh" "${args[@]}"
+    rm -rf -- "$npu_root"
+}

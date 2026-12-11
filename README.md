@@ -10,6 +10,9 @@
 | **Joystick Lights** | Color, brightness, and on/off in the stock Gaming Mode menu. Active charging takes priority with a red indicator. |
 | **Hostname** | Optionally name the handheld `air1s` on the network and in the terminal prompt. |
 | **Thrustmaster Wheels** | Optional USB racing wheel force feedback with `hid-tmff2`. |
+| **LAVD CPU Scheduler** | Optional CPU scheduling for games using the SteamOS-provided `scx_lavd` in autopilot mode. |
+| **Decky Loader** | Optional plugin menu in Gaming Mode’s Quick Access panel. |
+| **NPU Scaling** | Experimental NPU Nearest and NPU-assisted FSR 1 for 720p SDR games on the 7840U. Requires Decky Loader. |
 
 Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
 
@@ -24,11 +27,39 @@ Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
 
 2. If you're installing Audio, follow **Get the audio firmware** below. First-time driver and gyro backport builds need internet access.
 
-3. Run `bash install.sh`. On a fresh install, the six **Recommended** hardware fixes start checked and both **Optional** items (Hostname and Thrustmaster Wheels) start unchecked. On later runs the installer checks the fixes it finds on your handheld, including those installed with an older version.
+3. Run `bash install.sh`. On a fresh install, the six **Recommended** hardware fixes start checked and new **Optional** and **Experimental** items start unchecked. On later runs the installer checks the fixes it finds on your handheld, including those installed with an older version. An existing Decky installation or Air 1S scaler plugin also starts checked.
 
-   Use **↑/↓** to move and **Enter** or **Space** to toggle a fix. **Tab** jumps to **Apply selection**. Activate it to install or refresh checked fixes and uninstall any installed fixes you unchecked. **Uninstall all** clears the checkboxes so you can review or edit the selection before applying. **Esc** cancels. Konsole asks for your SteamOS sudo password when you apply. If you need to set one, run `passwd` first.
+   Use **↑/↓** to move and **Enter** or **Space** to toggle a fix. **Tab** jumps to **Apply selection**. Activate it to install or refresh checked fixes and remove utility-managed fixes you unchecked. **Uninstall all** clears the checkboxes so you can review or edit the selection before applying. **Esc** cancels. Konsole asks for your SteamOS sudo password when you apply. If you need to set one, run `passwd` first.
 
 4. Reboot if you installed Audio, then return to Gaming Mode. TDP is under **Quick Access → Performance → Thermal Power (TDP) Limit**. The battery charge limit is in power settings, and **Joystick Lights** is under **Settings → Customization**. The controller briefly reconnects when you install Gyro Controls or Controller Buttons.
+
+<details>
+<summary><strong>Decky Loader and experimental NPU Scaling</strong></summary>
+
+Select **Optional → Decky Loader** to add the plugin menu to Quick Access. Selecting **Experimental → NPU Scaling** checks Decky automatically. Clearing NPU Scaling keeps Decky selected. Clearing Decky also clears NPU Scaling. Review the changes and choose **Apply selection**.
+
+Highlight the checked **Decky Loader** row and use **← / →** to choose how Apply handles it.
+
+| Mode | What Apply does |
+| --- | --- |
+| **Install once** | Installs stable Decky on a handheld without it. Future installer runs treat it as external. |
+| **Keep external** | Uses the existing loader for NPU Scaling. Unchecking Decky or choosing **Uninstall all** keeps its executable, service, plugins and settings. This is the default for existing copies without an installer receipt. |
+| **Manage stable** | Installs or updates to the latest stable Decky release. This is the default for a new Decky installation. |
+| **Manage prerelease** | Follows Decky’s preview channel, including stable releases published on that channel. |
+
+Choosing a managed mode for an external copy hands its updates and removal to this installer. Each Apply checks GitHub for the selected channel. If the installed release matches, Decky keeps running. Switching back to stable can install an earlier stable version.
+
+To hand management back, leave Decky checked, choose **Keep external**, and apply. To remove a managed loader, uncheck **Decky Loader** and apply. Your plugins and settings stay in `~/homebrew`.
+
+**Before selecting NPU Scaling**, prepare the Phoenix accelerator on the 7840U. The tested SteamOS image ships Gamescope `3.16.30.2-2`. If you already enabled direct NPU commands for the scaler trial, skip this step. On a fresh installation, boot once with `amd_iommu=off` removed from the default GRUB entry for that boot. In Desktop Mode run `sudo python3 experiments/npu-scaler/npu-boot.py enable` from the clone. The helper saves the original configuration for the current SteamOS image. [Boot preparation and restoration](experiments/npu-scaler/README.md#prepare-the-npu-on-this-steamos-image)
+
+**Apply NPU Scaling in Desktop Mode.** The first build needs internet, Podman and space for the compiler and Gamescope SDK images. Subsequent runs reuse the prepared bundle. To use a build made on another computer, load its runtime image into the deck user’s Podman storage and run `AIR1S_NPU_BUNDLE=/path/to/built-bundle bash install.sh`. [Build instructions](experiments/npu-scaler/README.md#build-the-trial-and-copy-it-to-the-handheld)
+
+Return to Gaming Mode, launch a 1280×720 SDR game on the built-in 1080p display, and open **Quick Access → Decky → Air 1S NPU Scaler**. The slider offers **Steam**, **Nearest** and **FSR 1**. A late NPU result falls back to a full-screen stretch of the current frame.
+
+The installer’s session launcher persists across reboots and starts stock Gamescope if its package version changes or the accelerator is unavailable. Recheck the boot settings after a SteamOS update. To remove the scaler, uncheck **NPU Scaling**, apply and re-enter Gaming Mode. This removes the scaler plugin, managed bundle and launcher. The separately prepared NPU boot settings and Podman images remain available. To undo the boot change, run `sudo python3 experiments/npu-scaler/npu-boot.py restore` on the matching image and reboot.
+
+</details>
 
 <details>
 <summary><strong>What gets removed?</strong></summary>
@@ -121,6 +152,15 @@ After a SteamOS update, the rebuild timer restores the modules for the running k
 </details>
 
 <details>
+<summary><strong>Use the LAVD CPU scheduler</strong></summary>
+
+Check **Optional → LAVD CPU Scheduler** and apply. The installer starts the packaged `scx_lavd --autopilot`, verifies that the kernel attached LAVD, and enables it at boot. Autopilot adjusts scheduling to the system load. Compare frame times and battery draw in the games you play before deciding to keep it.
+
+Run `cat /sys/kernel/sched_ext/root/ops` to see the active scheduler name. To return to the stock scheduler, uncheck the option and apply. This takes effect immediately. If another service or a manual trial already manages scheduling, the installer leaves it in control.
+
+</details>
+
+<details>
 <summary><strong>Restart Steam and the system hostname</strong></summary>
 
 Turn on **Steam → Settings → System → Enable Developer Mode** to make **Restart Steam** available in the stock **Steam → Power** menu. Restart Steam reloads the client without rebooting SteamOS. [Valve's Developer Mode instructions](https://partner.steamgames.com/doc/steamhardware/loadgames)
@@ -141,6 +181,7 @@ Select **Hostname** in the installer to set the system name to `air1s` and prese
 | Joystick Lights | Installs the LED module, saved color and brightness, and rebuild tools under `/etc/ayaneo-air1s-led/`. Registers a Steam-compatible, three-channel LED device and starts a kernel rebuild timer. |
 | Hostname | Updates `/etc/hostname` through systemd's `hostnamectl`. |
 | Thrustmaster Wheels | Keeps pinned source and a per-kernel build cache in `/etc/ayaneo-air1s-wheel/`. Installs three modules in the kernel’s `updates/ayaneo-air1s-wheel/` directory, a wheel-specific hidraw access rule, module-loading rules, and a rebuild timer. The worker temporarily unlocks the OS image when needed and restores its read-only setting. |
+| LAVD CPU Scheduler | Installs `ayaneo-air1s-lavd.service` and preserves its boot configuration across updates. Uses the packaged scheduler binary and leaves the distribution’s `scx.service` and `/etc/default/scx` alone. |
 | All fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
 
 View the current TDP range, TDP limit, and battery charge limit. A charge limit of `-1` means unrestricted charging.
@@ -176,7 +217,9 @@ sudo journalctl -b -u ayaneo-air1s-led.service -u ayaneo-air1s-led-rebuild.servi
 - **Gyro Controls and Controller Buttons** build on ShadowBlip's InputPlumber. The gyro backport follows its Steam Deck HID motion conversions and SDL's report layout. The button fix follows bl1nk's Air 1S key mapping. [InputPlumber](https://github.com/ShadowBlip/InputPlumber) · [Upstream motion conversion](https://github.com/ShadowBlip/InputPlumber/commit/8a47f61) · [Air 1S button mapping](https://github.com/ShadowBlip/InputPlumber/pull/637) · [SDL's Steam Deck motion decoding](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_steamdeck.c) · [Valve's Steam Input guide](https://store.steampowered.com/news/group/45479024/view/508485755865138098)
 - **Joystick Lights** builds on Tiago Silva's `ayaneo-leds` driver and ShadowBlip's `ayaneo-platform` LED protocol work. The stock menu integration follows the compatibility work documented by kndclark and the Legion Go S LED interface. [Driver provenance](led/driver/UPSTREAM.md) · [SteamOS compatibility report](https://github.com/ValveSoftware/SteamOS/issues/2371) · [Kernel LED interface](https://mjmwired.net/kernel/Documentation/ABI/testing/sysfs-driver-hid-lenovo-go-s)
 - **SteamOS integration** uses Valve's SteamOS Manager and signed packages, Python's dbus-next for the TDP and battery bridges, and systemd for boot and recovery. [SteamOS Manager extension documentation](https://github.com/OpenGamingCollective/steamos-manager#interoperability) · [Valve's update preservation notes](https://store.steampowered.com/news/app/1675200/view/4676514574283544994) · [dbus-next](https://github.com/altdesktop/python-dbus-next) · [systemd](https://systemd.io/)
+- **LAVD CPU Scheduler** uses the sched-ext project’s LAVD scheduler and the Linux kernel’s extensible scheduler class. [LAVD upstream](https://github.com/sched-ext/scx/tree/main/scheds/rust/scx_lavd) · [Linux sched_ext](https://docs.kernel.org/scheduler/sched-ext.html)
 - **Thrustmaster Wheels** uses Kimplul and contributors’ force-feedback driver, its HID and USB wheel initializers, and its Steam Deck hidraw access rules. [Pinned hid-tmff2 source](https://github.com/Kimplul/hid-tmff2/tree/de19c2c3a18e9d1d3dc4e89eae13d8413e3353d2) · [Pinned hid-tminit source](https://github.com/Kimplul/hid-tminit/tree/8c4547288a6c182ed4ff131e36f710f11a76c4a9)
+- **Decky Loader and NPU Scaling** use the SteamDeckHomebrew stable installer and plugin tools, Valve’s Gamescope, AMD FidelityFX FSR 1, and the AMD/Xilinx XDNA and XRT stack. [Decky installer](https://github.com/SteamDeckHomebrew/decky-installer) · [Scaler credits and pinned sources](experiments/npu-scaler/README.md#credits)
 - **Installer and verification** use Python curses for the checklist, pacman and GnuPG for package selection and signatures, and Linux's AMDGPU sensor to check power draw. Podman and the official Rust image provide the build environment for the InputPlumber backport. [Python curses](https://docs.python.org/3/library/curses.html) · [pacman](https://archlinux.org/pacman/) · [GnuPG](https://gnupg.org/) · [AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html) · [Podman](https://podman.io/) · [Official Rust container image](https://hub.docker.com/_/rust)
 
 The project scripts use [GPL version 2](LICENSE). The vendored drivers retain their upstream notices. RyzenAdj is downloaded from its pinned upstream release and built locally under its upstream license. The InputPlumber source and gyro patch use [InputPlumber's GPL-3.0-or-later license](https://github.com/ShadowBlip/InputPlumber/blob/v0.78.0/LICENSE).

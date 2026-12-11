@@ -1,0 +1,10 @@
+{
+  "name": "Air 1S NPU Scaler",
+  "author": "AYANEO Air 1S SteamOS Fixes contributors",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["utility"],
+    "description": "Choose NPU-assisted FSR 1 or NPU Nearest for 720p games on the Air 1S."
+  }
+}

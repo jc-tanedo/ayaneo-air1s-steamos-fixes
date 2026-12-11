@@ -1,0 +1,14 @@
+[Unit]
+Description=LAVD CPU scheduler for the AYANEO Air 1S
+After=scx.service scx_loader.service
+ConditionFileIsExecutable=/usr/bin/scx_lavd
+ConditionPathExists=/sys/kernel/sched_ext/state
+
+[Service]
+Type=exec
+ExecCondition=/usr/bin/grep -qx disabled /sys/kernel/sched_ext/state
+ExecStart=/usr/bin/scx_lavd --autopilot
+KillSignal=SIGINT
+
+[Install]
+WantedBy=multi-user.target

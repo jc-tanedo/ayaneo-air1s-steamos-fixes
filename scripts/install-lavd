@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0-only
+lavd_service=ayaneo-air1s-lavd.service
+lavd_keep=67-ayaneo-air1s-lavd.conf
+lavd_state=/sys/kernel/sched_ext/state
+lavd_description='Schedule CPU tasks with LAVD in autopilot mode'
+lavd_blocker=
+
+lavd_other_manager() {
+    local manager state
+    for manager in scx.service scx_loader.service; do
+        if systemctl is-active --quiet "$manager"; then return 0; fi
+        state=$(systemctl is-enabled "$manager" 2>/dev/null) || :
+        if [[ $state == enabled || $state == enabled-runtime ]]; then return 0; fi
+    done
+    return 1
+}
+
+if [[ ! -x /usr/bin/scx_lavd || ! -r $lavd_state ]]; then
+    lavd_blocker='This SteamOS image needs scx_lavd and kernel sched_ext support. Uncheck LAVD CPU Scheduler to continue.'
+elif lavd_other_manager || { [[ $(cat "$lavd_state") != disabled ]] &&
+                             ! systemctl is-active --quiet "$lavd_service"; }; then
+    lavd_blocker='Another service or process manages the CPU scheduler. Uncheck LAVD CPU Scheduler to keep that setup.'
+fi
+
+lavd_attached() {
+    local attempt ops
+    for attempt in {1..50}; do
+        systemctl is-active --quiet "$lavd_service" || return 1
+        ops=$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null) || ops=
+        if [[ $ops == lavd* && $(cat "$lavd_state") == enabled ]]; then return 0; fi
+        sleep 0.2
+    done
+    return 1
+}
+
+remove_lavd() {
+    remove_unit "$lavd_service"
+    sudo -n rm -f -- "$keep_dir/$lavd_keep"
+}
+
+install_lavd() {
+    local start=start
+    if ! cmp -s "$project/systemd/$lavd_service" "$units/$lavd_service"; then
+        sudo -n install -m 0644 -- "$project/systemd/$lavd_service" "$units/"
+        start=restart
+    fi
+    sudo -n install -m 0644 -- "$project/config/$lavd_keep" "$keep_dir/"
+    sudo -n systemctl daemon-reload
+    if sudo -n systemctl "$start" "$lavd_service" && lavd_attached &&
+       sudo -n systemctl enable "$lavd_service"; then
+        printf 'LAVD is active in autopilot mode and enabled at boot.\n'
+    else
+        printf 'LAVD did not activate or enable. Check journalctl -b -u %s.\n' "$lavd_service" >&2
+        remove_lavd
+        sudo -n systemctl daemon-reload
+        return 1
+    fi
+}

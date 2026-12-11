@@ -54,6 +54,9 @@ source "$project/scripts/install-battery"
 source "$project/scripts/install-input"
 source "$project/scripts/install-led"
 source "$project/scripts/install-wheel"
+source "$project/scripts/install-lavd"
+source "$project/scripts/install-decky"
+source "$project/scripts/install-npu"
 
 source "$project/scripts/manage-fixes"
 
@@ -63,7 +66,7 @@ flock -n 9 || { printf 'Another Air 1S installer is open.\n' >&2; exit 1; }
 
 hostname_description="Set the system hostname to air1s"
 hostname_blocker=
-fixes=(audio tdp battery gyro buttons led hostname wheel)
+fixes=(audio tdp battery gyro buttons led hostname wheel lavd decky npu)
 declare -A labels=(
     [audio]='Audio'
     [tdp]='TDP Controls'
@@ -73,23 +76,37 @@ declare -A labels=(
     [led]='Joystick Lights'
     [hostname]='Hostname'
     [wheel]='Thrustmaster Wheels'
+    [lavd]='LAVD CPU Scheduler'
+    [decky]='Decky Loader'
+    [npu]='NPU Scaling'
 )
-declare -A groups=([hostname]=Optional [wheel]=Optional)
+declare -A groups=([hostname]=Optional [wheel]=Optional [lavd]=Optional [decky]=Optional [npu]=Experimental)
 declare -A installed remove refresh
 fresh=1
 [[ ! -d $history ]] || fresh=0
 for fix in "${fixes[@]}"; do
     installed[$fix]=OFF
-    if [[ -f ${evidence[$fix]} ]]; then
+    if [[ -f ${evidence[$fix]} || ( $fix == npu && -f $npu_drop ) ||
+          ( $fix == decky && ( -f $decky_binary || -f $decky_receipt ) ) ]]; then
         installed[$fix]=ON
-        fresh=0
+        if [[ $fix != decky && $fix != npu ]]; then fresh=0; fi
     fi
 done
+decky_mode=$(decky_initial_mode)
+if decky_external; then
+    installed[decky]=EXTERNAL
+    decky_description='Externally installed · kept on removal'
+    if ! decky_service_present || { [[ ! -x $decky_binary ]] && ! systemctl is-active --quiet "$decky_unit"; }; then
+        npu_blocker='Repair your external Decky Loader installation before using NPU Scaling.'
+    fi
+fi
 for fix in "${fixes[@]}"; do
     state=${installed[$fix]}
+    if [[ $state == EXTERNAL ]]; then state=ON; fi
     if (( fresh )) && [[ ${groups[$fix]:-Recommended} == Recommended ]]; then state=ON; fi
     printf -v "${fix}_selected" '%s' "$state"
 done
+[[ $npu_selected != ON ]] || decky_selected=ON
 menu_message=''
 while true; do
     menu_args=(--message "$menu_message")
@@ -99,6 +116,7 @@ while true; do
         group=${groups[$fix]:-Recommended}
         menu_args+=(--row "$fix" "${labels[$fix]}" "${!description}" "${!selected_flag}" "${installed[$fix]}" "$group")
     done
+    menu_args+=(--decky-mode "$decky_mode")
     # A successful empty selection removes all installed fixes.
     selected=$(python3 "$project/scripts/select-fixes.py" "${menu_args[@]}" 3>&1 1>&2) || {
         menu_result=$?
@@ -112,6 +130,11 @@ while true; do
     menu_message=
     while IFS= read -r fix; do
         [[ -n $fix ]] || continue
+        case $fix in
+            decky-mode-external|decky-mode-once|decky-mode-stable|decky-mode-prerelease)
+                decky_mode=${fix#decky-mode-}
+                continue ;;
+        esac
         [[ -n ${labels[$fix]:-} ]] || exit 1
         printf -v "${fix}_selected" '%s' ON
         blocker="${fix}_blocker"
@@ -119,6 +142,12 @@ while true; do
             menu_message=${!blocker}
         fi
     done <<< "$selected"
+    if [[ $npu_selected == ON && $decky_selected != ON ]]; then
+        menu_message='NPU Scaling requires Decky Loader. Select both to apply.'
+    fi
+    if [[ $decky_selected == ON && $decky_mode != external && -n $decky_blocker ]]; then
+        menu_message=$decky_blocker
+    fi
     [[ -n $menu_message ]] || break
 done
 
@@ -127,7 +156,9 @@ for fix in "${fixes[@]}"; do
     blocker="${fix}_blocker"
     refresh[$fix]=${!flag}
     remove[$fix]=OFF
-    if [[ ${installed[$fix]} == ON ]]; then
+    if [[ ${installed[$fix]} == EXTERNAL ]]; then
+        refresh[$fix]=OFF
+    elif [[ ${installed[$fix]} == ON ]]; then
         if [[ ${!flag} == OFF ]]; then
             remove[$fix]=ON
         elif [[ -n ${!blocker} ]]; then
@@ -137,7 +168,17 @@ for fix in "${fixes[@]}"; do
     fi
 done
 
-if [[ -d $history && " ${refresh[*]} ${remove[*]} " != *" ON "* ]]; then
+release_decky=OFF
+if [[ $decky_selected == ON ]]; then
+    if [[ $decky_mode == external ]]; then
+        refresh[decky]=OFF
+        if [[ -f $decky_receipt ]]; then release_decky=ON; fi
+    elif [[ ${installed[decky]} == EXTERNAL ]]; then
+        refresh[decky]=ON
+    fi
+fi
+
+if [[ $release_decky == OFF && -d $history && " ${refresh[*]} ${remove[*]} " != *" ON "* ]]; then
     printf 'Selection already applied.\n'
     exit 0
 fi
@@ -159,6 +200,13 @@ fi
 
 if [[ ${refresh[wheel]} == ON ]]; then
     prepare_wheel
+fi
+
+if [[ ${refresh[decky]} == ON ]]; then prepare_decky; fi
+if [[ ${refresh[npu]} == ON ]]; then
+    sudo -v
+    check_npu_driver
+    prepare_npu
 fi
 
 sudo -v
@@ -209,8 +257,19 @@ if [[ ${refresh[wheel]} == ON ]]; then
     install_wheel
 fi
 
+if [[ ${refresh[lavd]} == ON ]]; then
+    install_lavd
+fi
+
+if [[ $release_decky == ON ]]; then
+    sudo -n rm -f -- "$decky_receipt" "$history/decky-created-debug-flags"
+    printf 'Decky Loader is now externally managed.\n'
+fi
+if [[ ${refresh[decky]} == ON ]]; then install_decky; fi
+if [[ ${refresh[npu]} == ON ]]; then install_npu; fi
+
 # Complete new installations before removing any deselected fixes.
-for fix in audio tdp battery led hostname wheel; do
+for fix in audio tdp battery led hostname wheel lavd npu decky; do
     if [[ ${remove[$fix]} == ON ]]; then
         "remove_$fix"
         printf 'Removed %s.\n' "${labels[$fix]}"

@@ -1,0 +1,238 @@
+diff --git a/experiments/npu-scaler/build-fsr.py b/experiments/npu-scaler/build-fsr.py
+--- a/experiments/npu-scaler/build-fsr.py
++++ b/experiments/npu-scaler/build-fsr.py
+@@ -1,4 +1,4 @@
+-"""Stream a three-row EASU stencil across six Phoenix AIE2 tiles."""
++"""Stream a three-row EASU stencil across six pairs of Phoenix AIE2 tiles."""
+ from pathlib import Path
+ 
+ import aie.iron as iron
+@@ -11,8 +11,8 @@
+ 
+ 
+ COLUMNS = 3
+-TILES_PER_COLUMN = 2
+-BANDS = COLUMNS * TILES_PER_COLUMN
++BANDS_PER_COLUMN = 2
++BANDS = COLUMNS * BANDS_PER_COLUMN
+ ROWS = 720 // BANDS
+ 
+ 
+@@ -22,13 +22,24 @@
+     edge_row = np.ndarray[(1280 * 4,), np.dtype[np.uint16]]
+     kernel = ExternalFunction("edge_row", source_file=str(Path(__file__).with_name("fsr.cc").resolve()),
+                               arg_types=[row, row, row, edge_row])
+-    # Each tile reads one band with the neighboring rows required by the stencil.
++    luma = ExternalFunction("luma_row", source_file=str(Path(__file__).with_name("fsr.cc").resolve()),
++                            arg_types=[row, row])
++    # Each pair streams one band, including the neighboring rows required by the stencil.
+     # Disjoint output ranges can DMA back concurrently, without host-side tiling.
+     workers, endpoints = [], []
+     for band in range(BANDS):
+-        inputs = ObjectFifo(row, name=f"scanlines{band}", depth=4)
++        inputs = ObjectFifo(row, name=f"scanlines{band}", depth=2)
++        luminance = ObjectFifo(row, name=f"luma{band}", depth=4)
+         outputs = ObjectFifo(edge_row, name=f"edges{band}", depth=2)
+         first, last = band == 0, band == BANDS - 1
++
++        def convert(reader, writer, convert_row, count=ROWS + int(not first) + int(not last)):
++            for _ in range_(count):
++                rgba = reader.acquire(1)
++                gray = writer.acquire(1)
++                convert_row(rgba, gray)
++                writer.release(1)
++                reader.release(1)
+ 
+         def core(reader, writer, edge, first=first, last=last):
+             def emit(above, center, below):
+@@ -48,10 +59,11 @@
+                 emit(bottom[0], bottom[1], bottom[1])
+             reader.release(2)
+ 
+-        column, offset = divmod(band, TILES_PER_COLUMN)
++        column, offset = divmod(band, BANDS_PER_COLUMN)
+         tile = Tile(column, 2 + offset)
+         shim = Tile(column, 0)
+-        workers.append(Worker(core, [inputs.cons(), outputs.prod(), kernel], tile=tile))
++        workers.append(Worker(convert, [inputs.cons(), luminance.prod(), luma], tile=tile))
++        workers.append(Worker(core, [luminance.cons(), outputs.prod(), kernel], tile=Tile(column, 4 + offset)))
+         endpoints.extend((inputs.prod(tile=shim), outputs.cons(tile=shim)))
+ 
+     def transfer(row, count, width):
+diff --git a/experiments/npu-scaler/fsr.cc b/experiments/npu-scaler/fsr.cc
+--- a/experiments/npu-scaler/fsr.cc
++++ b/experiments/npu-scaler/fsr.cc
+@@ -14,15 +14,20 @@
+     return max(max(a, -a), max(b, -b));
+ }
+ 
+-extern "C" void edge_row(const pixels *above, const pixels *center, const pixels *below,
++extern "C" void luma_row(const pixels *__restrict rgba, lanes *__restrict luminance) {
++    for (int i = 0; i < 80; ++i)
++        luminance[i] = luma(rgba[i]);
++}
++
++extern "C" void edge_row(const lanes *above, const lanes *center, const lanes *below,
+                          pixels *__restrict out) {
+-    lanes c = luma(center[0]);
++    lanes c = center[0];
+     lanes prev = (lanes)broadcast_to_v16int32(c[0]);
+     for (int i = 0; i < 80; ++i) {
+-        lanes next = i == 79 ? broadcast_to_v16int32(c[15]) : luma(center[i + 1]);
++        lanes next = i == 79 ? broadcast_to_v16int32(c[15]) : center[i + 1];
+         lanes l = __builtin_shufflevector(prev,c,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30);
+         lanes r = __builtin_shufflevector(c,next,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16);
+-        lanes t = luma(above[i]), b = luma(below[i]);
++        lanes t = above[i], b = below[i];
+         pixels direction = (pixels)(r - l + 1020) | shift_bytes((pixels)(b-t+1020), (pixels)(b-t+1020), 62u);
+         pixels strength = (pixels)magnitude(r-c,c-l) | shift_bytes((pixels)magnitude(b-c,c-t), (pixels)magnitude(b-c,c-t), 62u);
+         out[2*i] = __builtin_shufflevector(direction,strength,0,16,1,17,2,18,3,19,4,20,5,21,6,22,7,23);
+diff --git a/experiments/npu-scaler/npu-worker.py b/experiments/npu-scaler/npu-worker.py
+--- a/experiments/npu-scaler/npu-worker.py
++++ b/experiments/npu-scaler/npu-worker.py
+@@ -24,6 +24,7 @@
+ 
+ def process_frames(connection, mapped=None, planes=None, device=None):
+     direct = planes is not None
++    gpu_only = direct and os.environ.get("AIR1S_GPU_ONLY_PLANES") == "1"
+     shared = None
+     if not direct:
+         src = np.ndarray(input_shape, np.uint8, mapped)
+@@ -53,7 +54,7 @@
+                 if not direct:
+                     shared = (src, guide if command == b"F" else dst)
+                 _, dispatch = trial.bind_kernel(
+-                    name, input_shape, shape, device=device, slots=planes, shared=shared
++                    name, input_shape, shape, device=device, slots=planes, shared=shared, gpu_only=gpu_only
+                 )
+                 active_command = command
+             start = time.monotonic()
+@@ -81,7 +82,12 @@
+     ]
+     fds = array.array("i")
+     try:
++        # Finish CPU initialization before exporting. Gaming Mode subsequently
++        # accesses these planes only through Vulkan and NPU DMA.
++        to_device = xrt.xclBOSyncDirection.XCL_BO_SYNC_BO_TO_DEVICE
+         for source, output in planes:
++            source.sync(to_device)
++            output.sync(to_device)
+             fds.append(air1s_buffers.export_plane(source))
+             fds.append(air1s_buffers.export_plane(output))
+         connection.sendmsg([b"4"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)])
+diff --git a/experiments/npu-scaler/frame-trial.py b/experiments/npu-scaler/frame-trial.py
+--- a/experiments/npu-scaler/frame-trial.py
++++ b/experiments/npu-scaler/frame-trial.py
+@@ -37,9 +37,11 @@
+     return xrt.device(devices[0].name)
+ 
+ 
+-def bind_kernel(name, input_shape, output_shape, shared=None, slots=None, device=None):
++def bind_kernel(name, input_shape, output_shape, shared=None, slots=None, device=None, gpu_only=False):
+     import pyxrt as xrt
+ 
++    if gpu_only and (slots is None or shared is not None):
++        raise ValueError("GPU-only dispatch requires dedicated DMA-BUF slots")
+     base = Path(__file__).resolve().parent
+     if device is None:
+         device = phoenix_device()
+@@ -71,17 +73,27 @@
+         output = air1s_buffers.register_buffer(device, memoryview(rows), kernel.group_id(4))
+         buffers = [(source, output, rows)]
+ 
++    # Each exported pair stays bound to its own command until the mode changes.
++    runs = [None] * len(buffers)
++
+     def dispatch(slot=0):
+         source, output, rows = buffers[slot]
+-        source.sync(to_device)
+-        if shared is not None or slots is not None:
+-            # Return ownership of the shared output to the device before it writes.
+-            output.sync(to_device)
+-        run = kernel(3, commands, len(instructions), source, output)
++        # Vulkan completes its transfer before submitting the slot. Only CPU
++        # clients need per-frame CPU cache maintenance on these buffers.
++        if not gpu_only:
++            source.sync(to_device)
++            if shared is not None or slots is not None:
++                output.sync(to_device)
++        run = runs[slot]
++        if run is None:
++            run = runs[slot] = kernel(3, commands, len(instructions), source, output)
++        else:
++            run.start()
+         status = run.wait(5000)
+         if status != xrt.ert_cmd_state.ERT_CMD_STATE_COMPLETED:
+             raise RuntimeError(f"Phoenix NPU returned {status}")
+-        output.sync(to_host)
++        if not gpu_only:
++            output.sync(to_host)
+         return rows
+ 
+     return packed, dispatch
+diff --git a/experiments/npu-scaler/test-slots.py b/experiments/npu-scaler/test-slots.py
+--- a/experiments/npu-scaler/test-slots.py
++++ b/experiments/npu-scaler/test-slots.py
+@@ -53,6 +53,38 @@
+             np.testing.assert_array_equal(output, expected)
+ 
+ 
++def check_device_owned_planes():
++    import pyxrt as xrt
++
++    spec = importlib.util.spec_from_file_location("frame_trial", BASE / "frame-trial.py")
++    trial = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(trial)
++    device = trial.phoenix_device()
++    to_npu = xrt.xclBOSyncDirection.XCL_BO_SYNC_BO_TO_DEVICE
++    to_cpu = xrt.xclBOSyncDirection.XCL_BO_SYNC_BO_FROM_DEVICE
++    pairs = [(xrt.bo(device, 4 << 20, xrt.bo.host_only, 0),
++              xrt.bo(device, 8 << 20, xrt.bo.host_only, 0)) for _ in range(3)]
++    shape = (720, 1280, 4)
++    _, dispatch = trial.bind_kernel("fsr", shape, (720, 1280, 8),
++                                    device=device, slots=pairs, gpu_only=True)
++    rng = np.random.default_rng(303)
++    for i in range(12):
++        slot = i % len(pairs)
++        source, output = pairs[slot]
++        image = np.ndarray(shape, np.uint8, source.map())
++        guide = np.ndarray(shape, np.uint16, output.map())
++        image[:] = rng.integers(0, 256, shape, dtype=np.uint8)
++        guide.fill(60000)
++        expected = fsr_test.reference(image)
++        # This test writes and reads through the CPU in place of the GPU.
++        # Keep those ownership transfers outside the device-only dispatch.
++        source.sync(to_npu)
++        output.sync(to_npu)
++        dispatch(slot)
++        output.sync(to_cpu)
++        np.testing.assert_array_equal(guide, expected)
++
++
+ def main():
+     with tempfile.TemporaryDirectory() as root:
+         path = Path(root) / "scaler.sock"
+@@ -64,11 +96,12 @@
+                 if worker.poll() is not None or time.monotonic() >= deadline:
+                     raise RuntimeError("Worker failed to start")
+                 time.sleep(.03)
+-            for sequence in (b"ABCcbaBAC", b"abcCBAbac"):
++            for sequence in (b"ABCABCcbacbaBAC", b"abcabcCBACBAbac"):
+                 check_connection(path, sequence)
+         finally:
+             worker.terminate()
+             worker.wait(timeout=5)
++    check_device_owned_planes()
+     print("All three slots matched the reference at every pixel across mode changes and reconnects.")
+ 
+ 
+diff --git a/experiments/npu-scaler/start-worker.sh b/experiments/npu-scaler/start-worker.sh
+--- a/experiments/npu-scaler/start-worker.sh
++++ b/experiments/npu-scaler/start-worker.sh
+@@ -22,5 +22,5 @@
+     podman run --rm --init --pull=never --network=none --read-only --userns=keep-id \
+     --cap-drop=all --security-opt=no-new-privileges --device "${nodes[0]}" \
+     --ulimit memlock=134217728:134217728 --volume "$PWD:/trial:ro" \
+-    --volume "$XDG_RUNTIME_DIR/$runtime:/socket" --env PYTHONDONTWRITEBYTECODE=1 --env "AIR1S_DIRECT_FRAMES=${AIR1S_DIRECT_FRAMES:-1}" \
++    --volume "$XDG_RUNTIME_DIR/$runtime:/socket" --env PYTHONDONTWRITEBYTECODE=1 --env AIR1S_GPU_ONLY_PLANES=1 --env "AIR1S_DIRECT_FRAMES=${AIR1S_DIRECT_FRAMES:-1}" \
+     docker.io/library/air1s-npu-trial-runtime:local python /trial/npu-worker.py /socket/scaler.sock

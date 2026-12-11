@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: GPL-2.0-only
+decky_description='Gaming Mode plugin loader · required by NPU Scaling'
+decky_blocker=
+decky_unit=plugin_loader.service
+decky_binary="$HOME/homebrew/services/PluginLoader"
+
+# Keep the receipt with this loader. The upstream installer replaces the
+# services directory on a new install, so a later external reinstall is safe.
+decky_receipt="${decky_binary%/*}/.ayaneo-air1s-installer"
+
+decky_version="${decky_binary%/*}/.loader.version"
+
+# Empty receipts from earlier installers inherit the channel configured in Decky.
+decky_initial_mode() {
+    local saved branch
+    if decky_external; then printf 'external\n'; return; fi
+    if [[ ! -f $decky_receipt ]]; then echo stable; return; fi
+    saved=$(cat "$decky_receipt" 2>/dev/null) || saved=
+    case $saved in stable|prerelease) echo "$saved"; return ;; esac
+    branch=$(jq -r '.branch // -1' "$HOME/homebrew/settings/loader.json" 2>/dev/null) || branch=-1
+    if [[ $branch == 1 ]] || { [[ $branch == -1 ]] && grep -qs -- '-pre' "$decky_version"; }; then
+        echo prerelease
+    else
+        echo stable
+    fi
+}
+
+decky_service_present() {
+    [[ -f $units/$decky_unit || -n $(systemctl show "$decky_unit" -p FragmentPath --value 2>/dev/null) ]]
+}
+
+decky_external() {
+    [[ ! -f $decky_receipt ]] && { [[ -f $decky_binary ]] || decky_service_present; }
+}
+
+if [[ $(id -un) != deck ]]; then
+    decky_blocker='Decky Loader requires the deck account.'
+fi
+
+prepare_decky() {
+    if decky_external && [[ ${installed[decky]} != EXTERNAL ]]; then return 0; fi
+    if [[ -x $decky_binary && -f $units/$decky_unit ]]; then
+        prepare_decky_update
+        return
+    fi
+    if decky_external; then
+        echo 'Managing this installation requires the standard Decky executable and service. Repair Decky or keep it external.' >&2
+        return 1
+    fi
+    local revision=5dc773b04c8b79d66d49d932b36845cd97c87a30
+    command -v jq >/dev/null || { echo 'Installing Decky Loader requires jq.' >&2; return 1; }
+    curl --fail --location --retry 2 --output "$work/install-decky-stable.sh" \
+        "https://raw.githubusercontent.com/SteamDeckHomebrew/decky-installer/$revision/cli/install_release.sh"
+    echo "9efc9b9cde064d2e13687023fb9c47ce8f9c6faf4fbc84ac4e92fb9ad1c9c76f  $work/install-decky-stable.sh" | sha256sum --check --status
+}
+
+prepare_decky_update() {
+    local api=https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases
+    local asset digest endpoint="$api/latest"
+    if [[ $decky_mode == prerelease ]]; then endpoint="$api?per_page=100"; fi
+    curl --fail --silent --show-error --location --retry 2 --output "$work/decky-releases.json" "$endpoint"
+    asset=$(jq -er --arg channel "$decky_mode" '
+        (if $channel == "stable" then [.] else . end)
+        | first(.[] | select(.draft == false and (.tag_name | test("^v[0-9][A-Za-z0-9.-]*$")))
+            | select($channel == "prerelease" or (.prerelease == false and (.tag_name | contains("-pre") | not))))
+        | .tag_name as $tag | .assets[] | select(.name == "PluginLoader")
+        | select(.digest | strings | test("^sha256:[0-9a-f]{64}$")) | [$tag, .digest] | @tsv
+    ' "$work/decky-releases.json") || { echo "No verified Decky release found for $decky_mode." >&2; return 1; }
+    IFS=$'\t' read -r decky_tag digest <<< "$asset"
+    decky_hash=${digest#sha256:}
+    if [[ $(cat "$decky_version" 2>/dev/null) == "$decky_tag" ]] &&
+       printf '%s  %s\n' "$decky_hash" "$decky_binary" | sha256sum --check --status; then
+        printf 'Decky Loader is current (%s).\n' "$decky_tag"
+        return
+    fi
+    printf 'Downloading Decky Loader %s (%s).\n' "$decky_tag" "$decky_mode"
+    curl --fail --location --retry 2 --output "$work/PluginLoader" \
+        "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/$decky_tag/PluginLoader"
+    printf '%s  %s\n' "$decky_hash" "$work/PluginLoader" | sha256sum --check
+}
+
+update_decky_binary() (
+    set -e
+    local stage previously_active=0
+    stage=$(sudo -n mktemp -d -- "${decky_binary%/*}/.air1s-update.XXXXXXXX")
+    trap 'sudo -n rm -rf -- "$stage"' EXIT
+    sudo -n cp -p -- "$decky_binary" "$stage/previous"
+    if [[ -f $decky_version ]]; then sudo -n cp -p -- "$decky_version" "$stage/previous.version"; fi
+    sudo -n install -m 0755 -- "$work/PluginLoader" "$stage/new"
+    printf '%s  %s\n' "$decky_hash" "$stage/new" | sudo -n sha256sum --check --status
+    printf '%s\n' "$decky_tag" | sudo -n tee "$stage/version" >/dev/null
+    systemctl is-active --quiet "$decky_unit" && previously_active=1
+    sudo -n mv -fT -- "$stage/new" "$decky_binary"
+    if sudo -n mv -fT -- "$stage/version" "$decky_version" &&
+       sudo -n systemctl restart "$decky_unit" && systemctl is-active --quiet "$decky_unit"; then
+        return 0
+    fi
+    echo 'Decky update failed. Restoring the previous loader.' >&2
+    sudo -n mv -fT -- "$stage/previous" "$decky_binary"
+    if sudo -n test -f "$stage/previous.version"; then
+        sudo -n mv -fT -- "$stage/previous.version" "$decky_version"
+    else
+        sudo -n rm -f -- "$decky_version"
+    fi
+    if (( previously_active )); then sudo -n systemctl restart "$decky_unit"; else sudo -n systemctl stop "$decky_unit"; fi
+    return 1
+)
+
+install_decky() {
+    # The loader may have been installed separately since the menu opened.
+    if decky_external && [[ ${installed[decky]} != EXTERNAL ]]; then
+        echo 'Keeping the external Decky installation that appeared after selection.'
+        return 0
+    fi
+    if [[ -f $work/install-decky-stable.sh ]]; then
+        local flag bootstrap_channel=$decky_mode
+        if [[ $decky_mode == once ]]; then bootstrap_channel=stable; fi
+        if [[ ! -f $decky_receipt ]]; then
+            sudo -n rm -f -- "$history/decky-created-debug-flags"
+        fi
+        for flag in "$HOME/.steam/steam/.cef-enable-remote-debugging" \
+                    "$HOME/.var/app/com.valvesoftware.Steam/data/Steam/.cef-enable-remote-debugging"; do
+            if [[ -d ${flag%/*} && ! -e $flag ]]; then
+                printf '%s\n' "$flag" | sudo -n tee -a "$history/decky-created-debug-flags" >/dev/null
+            fi
+        done
+        sudo -n bash "$work/install-decky-stable.sh" "$bootstrap_channel"
+    elif [[ -f $work/PluginLoader ]]; then
+        update_decky_binary
+    fi
+    [[ -x $decky_binary && -f $units/$decky_unit ]]
+    sudo -n systemctl enable --now "$decky_unit"
+    systemctl is-active --quiet "$decky_unit"
+    if [[ $decky_mode == once ]]; then
+        sudo -n rm -f -- "$history/decky-created-debug-flags"
+        printf 'Decky Loader installed. Future updates are managed in Decky.\n'
+        return 0
+    fi
+    printf '%s\n' "$decky_mode" > "$work/decky-receipt"
+    if [[ ${installed[decky]} == EXTERNAL ]]; then
+        sudo -n rm -f -- "$history/decky-created-debug-flags"
+    fi
+    sudo -n install -m 0644 -- "$work/decky-receipt" "$decky_receipt"
+    printf 'Decky Loader is ready. Open Quick Access → Decky in Gaming Mode.\n'
+}
+
+remove_decky() {
+    [[ -f $decky_receipt ]] || { echo 'Keeping Decky Loader because its ownership record is absent.' >&2; return 1; }
+    local flag
+    if [[ -r $history/decky-created-debug-flags ]]; then
+        for flag in "$HOME/.steam/steam/.cef-enable-remote-debugging" \
+                    "$HOME/.var/app/com.valvesoftware.Steam/data/Steam/.cef-enable-remote-debugging"; do
+            if grep -Fxq "$flag" "$history/decky-created-debug-flags"; then rm -f -- "$flag"; fi
+        done
+        sudo -n rm -f -- "$history/decky-created-debug-flags"
+    fi
+    remove_unit "$decky_unit"
+    sudo -n rm -f -- "$decky_binary" "$HOME/homebrew/services/.loader.version" "$decky_receipt"
+    printf 'Decky plugins and settings are still in ~/homebrew.\n'
+}

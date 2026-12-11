@@ -12,6 +12,9 @@ declare -A evidence=(
     [led]="$led_config/recover-led"
     [hostname]="$hostname_keep"
     [wheel]="$wheel_config/manage-modules"
+    [decky]="$units/$decky_unit"
+    [npu]="$npu_plugin/.air1s-npu-trial"
+    [lavd]="$units/$lavd_service"
 )
 
 # Stop timers before their workers, including ones currently rebuilding.

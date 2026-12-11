@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Only intercept Valve's Gaming Mode launch. Games started with their own
+# nested gamescope still resolve to the distro executable.
+set -u
+slot=$(cd -- "$(dirname -- "$0")/.." && pwd)
+export PATH="${PATH#"$slot/bin:"}"
+if [[ ${1-} != --generate-drm-mode || ${2-} != fixed ||
+      $(pacman -Q gamescope) != "gamescope 3.16.30.2-2" ]]; then
+    exec /usr/bin/gamescope "$@"
+fi
+if [[ $slot == "$HOME/.local/share/ayaneo-air1s-npu-scaler/session" &&
+      ! -f $XDG_RUNTIME_DIR/ayaneo-air1s-npu-direct && " $(</proc/cmdline) " != *" amdxdna.force_cmdlist=0 "* ]]; then
+    exec /usr/bin/gamescope "$@"
+fi
+if [[ -x $slot/libexec/gamescope ]] &&
+   IFS= read -r bundle < "$slot/bundle" && [[ -x $bundle/start-worker.sh ]] && "$bundle/start-worker.sh"; then
+    for ((attempt=0; attempt<50; attempt++)); do
+        [[ -S $XDG_RUNTIME_DIR/air1s-npu-trial/scaler.sock ]] && break
+        sleep .1
+    done
+    [[ -S $XDG_RUNTIME_DIR/air1s-npu-trial/scaler.sock ]] || exec /usr/bin/gamescope "$@"
+    export AIR1S_NPU_SOCKET="$XDG_RUNTIME_DIR/air1s-npu-trial/scaler.sock"
+    exec "$slot/libexec/gamescope" "$@"
+fi
+echo "Phoenix NPU worker unavailable. Starting stock Gamescope." >&2
+exec /usr/bin/gamescope "$@"
