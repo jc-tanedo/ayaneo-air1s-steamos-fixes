@@ -1,0 +1,9 @@
+[Unit]
+Description=Rebuild the AYANEO Air 1S joystick LED driver for the current kernel
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/etc/ayaneo-air1s-led/recover-led recover
+TimeoutStartSec=15min

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+led_config=/etc/ayaneo-air1s-led
+led_source="$project/led"
+led_service=ayaneo-air1s-led.service
+led_timer=ayaneo-air1s-led-rebuild.timer
+led_description='Color, brightness, and charging indicator'
+led_blocker=
+led_device=/sys/class/leds/go_s:rgb:joystick_rings
+
+if [[ $(cat /sys/class/dmi/id/board_vendor) != AYANEO ||
+      $(cat /sys/class/dmi/id/board_name) != 'AIR 1S' ]]; then
+    led_description='Requires the Air 1S controller board'
+    led_blocker='Joystick Lights requires the AYANEO AIR 1S controller board. Uncheck it to continue.'
+elif [[ ! -e $led_device/charging_priority ]] &&
+     [[ -e $led_device || -e /sys/class/leds/ayaneo:rgb:joystick_rings ||
+        -d /sys/module/ayaneo_platform || -d /sys/module/ayaneo_leds ]]; then
+    led_description='An LED driver is already active'
+    led_blocker='An existing joystick LED driver is active. Uncheck Joystick Lights to continue.'
+fi
+
+prepare_led() {
+    if ! matching_module "$led_config/ayaneo-leds-$kernel.ko" ayaneo_leds; then
+        printf 'Building the joystick LED driver for %s.\n' "$kernel"
+        bash "$project/scripts/build-module" "$work/ayaneo-leds.ko" "$led_source/driver" rgb
+    fi
+}
+
+install_led() {
+    sudo -n install -d -m 0755 -- "$led_config/driver"
+    sudo -n install -m 0644 -- "$led_source/driver/"* "$led_config/driver/"
+    sudo -n install -m 0755 -- "$led_source/recover-led" "$project/scripts/build-module" \
+        "$project/scripts/build-sdk" "$led_config/"
+    sudo -n install -m 0644 -- "$led_source/led-state.py" "$led_config/"
+    sudo -n install -m 0644 -- "$led_source/systemd/"* "$units/"
+    sudo -n install -m 0644 -- "$led_source/config/64-ayaneo-air1s-led.conf" /etc/atomic-update.conf.d/
+    if [[ -r $work/ayaneo-leds.ko ]]; then
+        sudo -n install -m 0644 -- "$work/ayaneo-leds.ko" "$led_config/ayaneo-leds-$kernel.ko"
+    fi
+    sudo -n systemctl daemon-reload
+    sudo -n systemctl enable --now "$led_service" "$led_timer"
+    systemctl is-active --quiet "$led_service"
+    [[ -r $led_device/charging_priority ]]
+    printf '\nJoystick Lights installed. Open Steam → Settings → Customization in Gaming Mode.\n'
+}

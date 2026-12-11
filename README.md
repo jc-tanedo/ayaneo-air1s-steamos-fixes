@@ -7,6 +7,8 @@
 | **Battery Charging Limit** | A maximum charge percentage you can set in Gaming Mode. |
 | **Gyro Controls** | Motion aiming through Steam Input on the Ryzen 7 7840U model. |
 | **Controller Buttons** | The AYANEO button opens Steam. The extra left and right top buttons appear as L4 and R4. |
+| **Joystick Lights** | Color, brightness, and on/off in the stock Gaming Mode menu. Active charging takes priority with a red indicator. |
+| **Hostname** | Optionally name the handheld `air1s` on the network and in the terminal prompt. |
 
 Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
 
@@ -19,11 +21,11 @@ Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
    cd ayaneo-air1s-steamos-fixes
    ```
 
-2. If you're installing Audio, follow **Get the audio firmware** below. First-time builds for Audio, TDP Controls, and the gyro backport need internet access.
+2. If you're installing Audio, follow **Get the audio firmware** below. First-time driver and gyro backport builds need internet access.
 
-3. Run `bash install.sh`. All five fixes start selected. Use the arrow keys and **Space** to change the selection, then press **Enter** to install. Konsole will ask for your SteamOS sudo password. If you need to set one, run `passwd` first.
+3. Run `bash install.sh`. The six hardware fixes start selected. Select **Hostname** if you want to rename the handheld. Use **↑/↓** to move, **Space** to toggle, and **Enter** to install. Konsole will ask for your SteamOS sudo password. If you need to set one, run `passwd` first.
 
-4. Reboot if you installed Audio, then return to Gaming Mode. TDP is under **Quick Access → Performance → Thermal Power (TDP) Limit**. Set your battery charge percentage in Gaming Mode's power settings. The controller briefly reconnects when you install either input fix.
+4. Reboot if you installed Audio, then return to Gaming Mode. TDP is under **Quick Access → Performance → Thermal Power (TDP) Limit**. The battery charge limit is in power settings, and **Joystick Lights** is under **Settings → Customization**. The controller briefly reconnects when you install Gyro Controls or Controller Buttons.
 
 <details>
 <summary><strong>Get the audio firmware</strong></summary>
@@ -83,6 +85,24 @@ On affected InputPlumber versions, the gyro installer builds the backport in a P
 </details>
 
 <details>
+<summary><strong>Joystick Lights and charging</strong></summary>
+
+Open **Steam → Settings → Customization → Joystick Lights** in Gaming Mode to set a solid color, brightness, or on/off for both rings. The rings turn red during active charging and return to your selected settings when charging pauses or stops, including at your charge limit.
+
+The installer remembers your lighting settings across reboots. After a SteamOS update, it loads a matching driver or rebuilds from Valve's signed kernel headers when those headers are available. If the menu is missing after a rebuild, re-enter Gaming Mode to refresh it.
+
+</details>
+
+<details>
+<summary><strong>Restart Steam and the system hostname</strong></summary>
+
+Turn on **Steam → Settings → System → Enable Developer Mode** to make **Restart Steam** available in the stock **Steam → Power** menu. Restart Steam reloads the client without rebooting SteamOS. [Valve's Developer Mode instructions](https://partner.steamgames.com/doc/steamhardware/loadgames)
+
+Select **Hostname** in the installer to set the system name to `air1s` and preserve it across SteamOS updates. Open a new Konsole window to see the updated prompt. The previous name may remain in other devices' network caches until they refresh.
+
+</details>
+
+<details>
 <summary><strong>System changes and troubleshooting</strong></summary>
 
 | Fix | System changes |
@@ -91,6 +111,8 @@ On affected InputPlumber versions, the gyro installer builds the backport in a P
 | TDP Controls | Builds RyzenAdj and `ryzen_smu`, installs the bridge in `/etc/ayaneo-air1s-tdp/`, and adds a SteamOS Manager remote, a system D-Bus policy, and systemd services for TDP control and rebuilding. |
 | Battery Charging Limit | Installs the `BatteryChargeLimit1` bridge and saved setting under `/etc/ayaneo-air1s-battery/`, plus a SteamOS Manager remote, a system D-Bus policy, and `ayaneo-air1s-battery.service`. The service uses the existing `ayaneo_ec` driver's `charge_behaviour` control. |
 | Gyro Controls and Controller Buttons | Installs the selected input fixes under `/etc/ayaneo-air1s-input/` and adds an InputPlumber service override. Gyro builds are cached by InputPlumber version and refreshed by `ayaneo-air1s-gyro-rebuild.timer`. The button profile is generated from the stock profile at service startup. An existing custom Air 1S profile takes precedence. |
+| Joystick Lights | Installs the LED module, saved color and brightness, and rebuild tools under `/etc/ayaneo-air1s-led/`. Registers a Steam-compatible, three-channel LED device and starts a kernel rebuild timer. |
+| Hostname | Updates `/etc/hostname` through systemd's `hostnamectl`. |
 | All fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
 
 View the current TDP range, TDP limit, and battery charge limit. A charge limit of `-1` means unrestricted charging.
@@ -109,6 +131,7 @@ sudo journalctl -b -u ayaneo-air1s-speaker-route.service -u ayaneo-air1s-speaker
 sudo journalctl -b -u ayaneo-air1s-tdp.service -u ayaneo-air1s-tdp-rebuild.service
 sudo journalctl -b -u ayaneo-air1s-battery.service
 sudo journalctl -b -u inputplumber.service -u ayaneo-air1s-gyro-rebuild.service
+sudo journalctl -b -u ayaneo-air1s-led.service -u ayaneo-air1s-led-rebuild.service
 ```
 
 </details>
@@ -123,8 +146,9 @@ sudo journalctl -b -u inputplumber.service -u ayaneo-air1s-gyro-rebuild.service
 - **TDP** uses FlyGoat's RyzenAdj and the Ryzen SMU kernel driver started by Leonardo Gates and maintained in the `amkillam` fork. [RyzenAdj v0.19.0](https://github.com/FlyGoat/RyzenAdj/releases/tag/v0.19.0) · [Ryzen SMU source revision](tdp/driver/UPSTREAM) · [Ryzen SMU license](tdp/driver/LICENSE)
 - **Battery Charging Limit** uses the charge control provided by Antheas Kapenekakis's `ayaneo_ec` Linux driver and the Linux power supply interface for charge and power readings. [AYANEO EC driver](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/ayaneo-ec.c) · [Linux power supply interface](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-power)
 - **Gyro Controls and Controller Buttons** build on ShadowBlip's InputPlumber. The gyro backport follows its Steam Deck HID motion conversions and SDL's report layout. The button fix follows bl1nk's Air 1S key mapping. [InputPlumber](https://github.com/ShadowBlip/InputPlumber) · [Upstream motion conversion](https://github.com/ShadowBlip/InputPlumber/commit/8a47f61) · [Air 1S button mapping](https://github.com/ShadowBlip/InputPlumber/pull/637) · [SDL's Steam Deck motion decoding](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_steamdeck.c) · [Valve's Steam Input guide](https://store.steampowered.com/news/group/45479024/view/508485755865138098)
+- **Joystick Lights** builds on Tiago Silva's `ayaneo-leds` driver and ShadowBlip's `ayaneo-platform` LED protocol work. The stock menu integration follows the compatibility work documented by kndclark and the Legion Go S LED interface. [Driver provenance](led/driver/UPSTREAM.md) · [SteamOS compatibility report](https://github.com/ValveSoftware/SteamOS/issues/2371) · [Kernel LED interface](https://mjmwired.net/kernel/Documentation/ABI/testing/sysfs-driver-hid-lenovo-go-s)
 - **SteamOS integration** uses Valve's SteamOS Manager and signed packages, Python's dbus-next for the TDP and battery bridges, and systemd for boot and recovery. [SteamOS Manager extension documentation](https://github.com/OpenGamingCollective/steamos-manager#interoperability) · [Valve's update preservation notes](https://store.steampowered.com/news/app/1675200/view/4676514574283544994) · [dbus-next](https://github.com/altdesktop/python-dbus-next) · [systemd](https://systemd.io/)
-- **Installer and verification** use Newt's `whiptail` for the menu, pacman and GnuPG for package selection and signatures, and Linux's AMDGPU sensor to check power draw. Podman and the official Rust image provide the build environment for the InputPlumber backport. [Newt](https://pagure.io/newt) · [pacman](https://archlinux.org/pacman/) · [GnuPG](https://gnupg.org/) · [AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html) · [Podman](https://podman.io/) · [Official Rust container image](https://hub.docker.com/_/rust)
+- **Installer and verification** use Python curses for the checklist, pacman and GnuPG for package selection and signatures, and Linux's AMDGPU sensor to check power draw. Podman and the official Rust image provide the build environment for the InputPlumber backport. [Python curses](https://docs.python.org/3/library/curses.html) · [pacman](https://archlinux.org/pacman/) · [GnuPG](https://gnupg.org/) · [AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html) · [Podman](https://podman.io/) · [Official Rust container image](https://hub.docker.com/_/rust)
 
 The project scripts use [GPL version 2](LICENSE). The vendored drivers retain their upstream notices. RyzenAdj is downloaded from its pinned upstream release and built locally under its upstream license. The InputPlumber source and gyro patch use [InputPlumber's GPL-3.0-or-later license](https://github.com/ShadowBlip/InputPlumber/blob/v0.78.0/LICENSE).
 

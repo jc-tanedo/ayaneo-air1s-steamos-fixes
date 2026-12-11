@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the AYANEO Air 1S joystick LED driver after a SteamOS update
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=10min
+AccuracySec=15s
+Unit=ayaneo-air1s-led-rebuild.service
+
+[Install]
+WantedBy=timers.target

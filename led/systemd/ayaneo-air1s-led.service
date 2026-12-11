@@ -1,0 +1,14 @@
+[Unit]
+Description=AYANEO Air 1S joystick lights for SteamOS
+After=systemd-udevd.service
+Before=display-manager.service
+
+[Service]
+Type=simple
+ExecCondition=/etc/ayaneo-air1s-led/recover-led check
+ExecStartPre=/etc/ayaneo-air1s-led/recover-led load
+ExecStartPre=/usr/bin/python3 -s /etc/ayaneo-air1s-led/led-state.py restore
+ExecStart=/usr/bin/python3 -s /etc/ayaneo-air1s-led/led-state.py monitor
+
+[Install]
+WantedBy=multi-user.target

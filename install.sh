@@ -16,8 +16,8 @@ if [[ $(cat /sys/class/dmi/id/sys_vendor) != AYANEO ||
     printf 'This installer requires SteamOS on an AYANEO Air 1S.\n' >&2
     exit 1
 fi
-if [[ ! -t 0 || ! -t 2 ]] || ! command -v whiptail >/dev/null; then
-    printf 'Open Konsole on SteamOS and run bash install.sh with whiptail available.\n' >&2
+if [[ ! -t 0 || ! -t 2 ]] || ! python3 -c 'import curses' >/dev/null 2>&1; then
+    printf 'Open Konsole on SteamOS and run bash install.sh with Python curses available.\n' >&2
     exit 1
 fi
 
@@ -52,55 +52,53 @@ source "$project/scripts/install-audio"
 source "$project/scripts/install-tdp"
 source "$project/scripts/install-battery"
 source "$project/scripts/install-input"
+source "$project/scripts/install-led"
 
-audio_selected=ON
-tdp_selected=ON
-battery_selected=ON
-gyro_selected=ON
-buttons_selected=ON
+hostname_description="Set the system hostname to air1s"
+hostname_blocker=
+fixes=(audio tdp battery gyro buttons led hostname)
+declare -A labels=(
+    [audio]='Audio'
+    [tdp]='TDP Controls'
+    [battery]='Battery Charging Limit'
+    [gyro]='Gyro Controls'
+    [buttons]='Controller Buttons'
+    [led]='Joystick Lights'
+    [hostname]='Hostname'
+)
+for fix in "${fixes[@]}"; do
+    printf -v "${fix}_selected" '%s' ON
+done
+hostname_selected=OFF
+menu_message='First-time builds may require internet access.'
 while true; do
-    if ! selected=$(whiptail --title 'AYANEO Air 1S SteamOS fixes' \
-        --notags --separate-output --ok-button Install --output-fd 3 \
-        --checklist $'Space toggles a fix. Enter installs the selected fixes.\nFirst-time builds may require internet access.' \
-        19 74 5 \
-        audio "Audio · $audio_description" "$audio_selected" \
-        tdp "TDP Controls · $tdp_description" "$tdp_selected" \
-        battery "Battery Charging Limit · $battery_description" "$battery_selected" \
-        gyro "Gyro Controls · $gyro_description" "$gyro_selected" \
-        buttons "Controller Buttons · $buttons_description" "$buttons_selected" 3>&1 1>&2); then
-        exit 0
-    fi
-
-    audio_selected=OFF
-    tdp_selected=OFF
-    battery_selected=OFF
-    gyro_selected=OFF
-    buttons_selected=OFF
-    while IFS= read -r fix; do
-        case "$fix" in
-            audio) audio_selected=ON ;;
-            tdp) tdp_selected=ON ;;
-            battery) battery_selected=ON ;;
-            gyro) gyro_selected=ON ;;
-            buttons) buttons_selected=ON ;;
-        esac
-    done <<< "$selected"
-    [[ $audio_selected == ON || $tdp_selected == ON || $battery_selected == ON ||
-       $gyro_selected == ON || $buttons_selected == ON ]] || exit 0
-
-    if [[ $audio_selected == ON && -n $audio_blocker ]]; then
-        whiptail --title 'Audio setup' --msgbox "$audio_blocker" 12 74
-    elif [[ $tdp_selected == ON && -n $tdp_blocker ]]; then
-        whiptail --title 'TDP setup' --msgbox "$tdp_blocker" 12 74
-    elif [[ $battery_selected == ON && -n $battery_blocker ]]; then
-        whiptail --title 'Battery setup' --msgbox "$battery_blocker" 12 74
-    elif [[ $gyro_selected == ON && -n $gyro_blocker ]]; then
-        whiptail --title 'Gyro setup' --msgbox "$gyro_blocker" 12 74
-    elif [[ $buttons_selected == ON && -n $buttons_blocker ]]; then
-        whiptail --title 'Controller button setup' --msgbox "$buttons_blocker" 12 74
+    menu_args=(--message "$menu_message")
+    for fix in "${fixes[@]}"; do
+        description="${fix}_description"
+        selected_flag="${fix}_selected"
+        menu_args+=(--row "$fix" "${labels[$fix]}" "${!description}" "${!selected_flag}")
+    done
+    if selected=$(python3 "$project/scripts/select-fixes.py" "${menu_args[@]}" 3>&1 1>&2); then
+        [[ -n $selected ]] || exit 0
     else
-        break
+        menu_result=$?
+        (( menu_result == 1 )) && exit 0
+        exit "$menu_result"
     fi
+
+    for fix in "${fixes[@]}"; do
+        printf -v "${fix}_selected" '%s' OFF
+    done
+    menu_message=
+    while IFS= read -r fix; do
+        [[ -n ${labels[$fix]:-} ]] || exit 1
+        printf -v "${fix}_selected" '%s' ON
+        blocker="${fix}_blocker"
+        if [[ -z $menu_message && -n ${!blocker} ]]; then
+            menu_message=${!blocker}
+        fi
+    done <<< "$selected"
+    [[ -n $menu_message ]] || break
 done
 
 work=$(mktemp -d)
@@ -113,6 +111,9 @@ if [[ $tdp_selected == ON ]]; then
 fi
 if [[ $gyro_selected == ON ]]; then
     prepare_gyro
+fi
+if [[ $led_selected == ON ]]; then
+    prepare_led
 fi
 
 sudo -v
@@ -149,4 +150,14 @@ fi
 
 if [[ $gyro_selected == ON || $buttons_selected == ON ]]; then
     install_input
+fi
+
+if [[ $led_selected == ON ]]; then
+    install_led
+fi
+if [[ $hostname_selected == ON ]]; then
+    sudo -n hostnamectl --static --transient set-hostname air1s
+    [[ $(hostnamectl --static) == air1s && $(hostnamectl --transient) == air1s ]]
+    sudo -n install -m 0644 -- "$project/config/65-ayaneo-air1s-hostname.conf" /etc/atomic-update.conf.d/
+    printf '\nSystem hostname is air1s.\n'
 fi

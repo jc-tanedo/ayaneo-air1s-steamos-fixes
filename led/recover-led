@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+
+bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+kernel=$(uname -r)
+module="$bundle/ayaneo-leds-$kernel.ko"
+device=/sys/class/leds/go_s:rgb:joystick_rings
+service=ayaneo-air1s-led.service
+
+[[ $(cat /sys/class/dmi/id/board_vendor) == AYANEO &&
+   $(cat /sys/class/dmi/id/board_name) == 'AIR 1S' &&
+   $(cat /sys/class/dmi/id/product_name) == 'AIR 1S' ]]
+
+compatible() {
+    local version name
+    [[ -r $module ]] || return 1
+    name=$(modinfo -F name "$module" 2>/dev/null) || return 1
+    version=$(modinfo -F vermagic "$module" 2>/dev/null) || return 1
+    [[ $name == ayaneo_leds && ${version%% *} == "$kernel" ]]
+}
+
+other_led_driver() {
+    [[ -e $device || -e /sys/class/leds/ayaneo:rgb:joystick_rings ||
+       -d /sys/module/ayaneo_platform || -d /sys/module/ayaneo_leds ]]
+}
+
+case ${1:-} in
+    check)
+        [[ -r $device/charging_priority ]] || { ! other_led_driver && compatible; }
+        ;;
+    load)
+        "$0" check
+        if [[ ! -r $device/charging_priority ]]; then
+            modprobe led-class-multicolor
+            insmod "$module"
+        fi
+        udevadm trigger --action=change --settle --subsystem-match=leds --sysname-match="${device##*/}"
+        ;;
+    recover)
+        systemctl is-enabled --quiet "$service" || exit 0
+        if [[ -r $device/charging_priority ]]; then
+            if ! systemctl is-active --quiet "$service"; then
+                systemctl start "$service"
+            fi
+            exit 0
+        fi
+        if other_led_driver; then
+            printf 'An existing joystick LED driver took precedence.\n'
+            exit 0
+        fi
+        if ! compatible; then
+            "$bundle/build-module" "$module" "$bundle/driver" rgb
+            compatible
+        fi
+        systemctl start "$service"
+        ;;
+    *)
+        printf 'Usage: %s check|load|recover\n' "${0##*/}" >&2
+        exit 2
+        ;;
+esac
