@@ -3,7 +3,8 @@
 | Fix | What it enables |
 | --- | --- |
 | **Audio** | Sound from the built-in speakers. Requires a one-time firmware download from AYANEO. |
-| **TDP Controls** | Steam's native power-limit slider in Gaming Mode for the Ryzen 7 7840U model. |
+| **TDP Controls** | Steam's native 5–20 W power-limit slider in Gaming Mode for the Ryzen 7 7840U model. |
+| **Battery Charging Limit** | A maximum charge percentage you can set in Gaming Mode. |
 
 Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
 
@@ -16,11 +17,11 @@ Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
    cd ayaneo-air1s-steamos-fixes
    ```
 
-2. For Audio, follow **Get the audio firmware** below. For TDP Controls alone, continue to the installer. Keep the handheld online for any first-time builds.
+2. If you're installing Audio, follow **Get the audio firmware** below. First-time driver builds for Audio and TDP Controls need internet access.
 
-3. Run `bash install.sh`. Both fixes start selected. Use the arrow keys and **Space** to change the selection, then press **Enter** to install. Konsole will ask for your SteamOS sudo password. If you need to set one, run `passwd` first.
+3. Run `bash install.sh`. All three fixes start selected. Use the arrow keys and **Space** to change the selection, then press **Enter** to install. Konsole will ask for your SteamOS sudo password. If you need to set one, run `passwd` first.
 
-4. Reboot, then return to Gaming Mode. Test the speakers and find the slider under **Quick Access → Performance → Thermal Power (TDP) Limit**.
+4. Reboot if you installed Audio, then return to Gaming Mode. TDP is under **Quick Access → Performance → Thermal Power (TDP) Limit**. Set your battery charge percentage in Gaming Mode's power settings.
 
 <details>
 <summary><strong>Get the audio firmware</strong></summary>
@@ -48,11 +49,20 @@ The installer verifies SHA-256 `d29703932b73a6588c131ea20d0f2d2cf76221018aa17998
 <details>
 <summary><strong>TDP Controls and SteamOS updates</strong></summary>
 
-The TDP service publishes the `TdpLimit1` interface through SteamOS Manager and applies the requested limit using RyzenAdj and `ryzen_smu`. Its range is 5–20 W on battery and 5–25 W plugged in. When AC is disconnected, the service caps an active request at 20 W. The range follows AYANEO's published limits for this model. [AYANEO power specifications](https://www.ayaneo.com/article/773)
+The TDP service publishes the `TdpLimit1` interface through SteamOS Manager and applies the requested limit using RyzenAdj and `ryzen_smu`. The range is 5–20 W on battery and on AC. If a game used a higher limit with an older version, reopen Gaming Mode after updating and adjust that game's profile within the new range.
 
 On the tested handheld, measured APU draw under the same CPU workload followed the selected cap at both 8 W and 15 W.
 
-Both fixes cache modules by kernel version. After a SteamOS update, they reuse a matching cache entry or rebuild from Valve's signed headers and tools. A rebuild needs internet access and available headers for the new kernel. If the slider has yet to appear after a TDP rebuild, re-enter Gaming Mode to refresh Steam's controls.
+Audio and TDP Controls cache modules by kernel version. After a SteamOS update, they reuse a matching cache entry or rebuild from Valve's signed headers and tools. A rebuild needs internet access and available headers for the new kernel. If the slider has yet to appear after a TDP rebuild, re-enter Gaming Mode to refresh Steam's controls.
+
+</details>
+
+<details>
+<summary><strong>How Battery Charging Limit works</strong></summary>
+
+Select a maximum charge level in Gaming Mode. Charging stays unrestricted until you pick a percentage. The service remembers your setting across reboots and SteamOS updates. Battery Charging Limit can be installed by itself and needs no firmware download or driver build.
+
+While SteamOS is awake and the charger is plugged in, the service pauses charging at or above your target and resumes it when the battery drops two percentage points below it. The battery may charge past the target during sleep or shutdown. On the tested Air 1S, measured charging power dropped to zero when the limit took effect, even though the battery still reported `Charging`.
 
 </details>
 
@@ -63,14 +73,16 @@ Both fixes cache modules by kernel version. After a SteamOS update, they reuse a
 | --- | --- |
 | Audio | Installs the `snd-soc-aw87xxx` module when needed, adds `aw87xxx_acf_air1s.bin` to `/usr/lib/firmware/`, and sets the Realtek ALC269VB speaker pin `0x1a` to `0x90170110` at boot. The audio recovery files live in `/etc/ayaneo-air1s-audio/`. |
 | TDP Controls | Builds RyzenAdj and `ryzen_smu`, installs the bridge in `/etc/ayaneo-air1s-tdp/`, and adds a SteamOS Manager remote, a system D-Bus policy, and systemd services for TDP control and rebuilding. |
-| Both | Register their recovery files under `/etc/atomic-update.conf.d/` and cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
+| Battery Charging Limit | Installs the `BatteryChargeLimit1` bridge and saved setting under `/etc/ayaneo-air1s-battery/`, plus a SteamOS Manager remote, a system D-Bus policy, and `ayaneo-air1s-battery.service`. The service uses the existing `ayaneo_ec` driver's `charge_behaviour` control. |
+| All fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
 
-View the current TDP range and limit.
+View the current TDP range, TDP limit, and battery charge limit. A charge limit of `-1` means unrestricted charging.
 
 ```bash
 steamosctl get-tdp-limit
 steamosctl get-tdp-limit-min
 steamosctl get-tdp-limit-max
+steamosctl get-max-charge-level
 ```
 
 Check the logs for the fix you selected.
@@ -78,6 +90,7 @@ Check the logs for the fix you selected.
 ```bash
 sudo journalctl -b -u ayaneo-air1s-speaker-route.service -u ayaneo-air1s-speaker-repair.service
 sudo journalctl -b -u ayaneo-air1s-tdp.service -u ayaneo-air1s-tdp-rebuild.service
+sudo journalctl -b -u ayaneo-air1s-battery.service
 ```
 
 </details>
@@ -90,7 +103,8 @@ sudo journalctl -b -u ayaneo-air1s-tdp.service -u ayaneo-air1s-tdp-rebuild.servi
 - **Audio** uses Awinic's AW87xxx driver as carried by ChimeraOS and OpenGamingCollective, including the Air 1S Realtek pin fix. The upstream discussion credits the original contributors and the Air 1S hardware test. [OpenGamingCollective audio patch](https://github.com/OpenGamingCollective/linux/pull/102) · [Driver provenance](driver/UPSTREAM.md) · [Linux HD Audio documentation](https://docs.kernel.org/sound/hd-audio/notes.html)
 - **Firmware** comes from AYANEO's Windows driver package. The Handheld Daemon community documented the device-specific firmware and checksum. [AYANEO driver guidance](https://ayaneo.com/article/821) · [Handheld Daemon firmware notes](https://github.com/hhd-dev/hwfirm)
 - **TDP** uses FlyGoat's RyzenAdj and the Ryzen SMU kernel driver started by Leonardo Gates and maintained in the `amkillam` fork. [RyzenAdj v0.19.0](https://github.com/FlyGoat/RyzenAdj/releases/tag/v0.19.0) · [Ryzen SMU source revision](tdp/driver/UPSTREAM) · [Ryzen SMU license](tdp/driver/LICENSE)
-- **SteamOS integration** uses Valve's SteamOS Manager and signed packages, Python's dbus-next for the bridge, and systemd for boot and recovery. [SteamOS Manager extension documentation](https://github.com/OpenGamingCollective/steamos-manager#interoperability) · [Valve's update preservation notes](https://store.steampowered.com/news/app/1675200/view/4676514574283544994) · [dbus-next](https://github.com/altdesktop/python-dbus-next) · [systemd](https://systemd.io/)
+- **Battery Charging Limit** uses the charge control provided by Antheas Kapenekakis's `ayaneo_ec` Linux driver and the Linux power supply interface for charge and power readings. [AYANEO EC driver](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/ayaneo-ec.c) · [Linux power supply interface](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-power)
+- **SteamOS integration** uses Valve's SteamOS Manager and signed packages, Python's dbus-next for the TDP and battery bridges, and systemd for boot and recovery. [SteamOS Manager extension documentation](https://github.com/OpenGamingCollective/steamos-manager#interoperability) · [Valve's update preservation notes](https://store.steampowered.com/news/app/1675200/view/4676514574283544994) · [dbus-next](https://github.com/altdesktop/python-dbus-next) · [systemd](https://systemd.io/)
 - **Installer and verification** use Newt's `whiptail` for the menu, pacman and GnuPG for package selection and signatures, and Linux's AMDGPU sensor to check power draw. [Newt](https://pagure.io/newt) · [pacman](https://archlinux.org/pacman/) · [GnuPG](https://gnupg.org/) · [AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html)
 
 The project scripts use [GPL version 2](LICENSE). The vendored drivers retain their upstream notices. RyzenAdj is downloaded from its pinned upstream release and built locally under its upstream license.

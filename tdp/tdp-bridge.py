@@ -18,15 +18,8 @@ BUS_NAME = "org.ayaneo.Air1sTdp1"
 OBJECT_PATH = "/org/ayaneo/Air1sTdp1"
 INTERFACE = "com.steampowered.SteamOSManager1.TdpLimit1"
 MINIMUM_WATTS = 5
+MAXIMUM_WATTS = 20
 BASE = Path(__file__).resolve().parent
-AC_STATE = Path("/sys/class/power_supply/ACAD/online")
-
-
-def ceiling_watts():
-    try:
-        return 25 if AC_STATE.read_text().strip() == "1" else 20
-    except OSError:
-        return 20
 
 
 def elapsed_in_suspend():
@@ -59,16 +52,18 @@ def equivalent(left, right):
     return all(abs(a - b) <= 100 for a, b in zip(left.values(), right.values()))
 
 
+def capped(limits):
+    return Limits(*(min(value, MAXIMUM_WATTS * 1000) for value in limits.values()))
+
+
 class TdpBridge(ServiceInterface):
-    def __init__(self, backend, original, get_ceiling=ceiling_watts):
+    def __init__(self, backend, original):
         super().__init__(INTERFACE)
         self.backend = backend
         self.original = original
         self.actual = original
         self.last_applied = None
         self.requested = None
-        self.get_ceiling = get_ceiling
-        self.maximum = get_ceiling()
         self.lock = asyncio.Lock()
 
     @dbus_property(access=PropertyAccess.READ)
@@ -77,49 +72,48 @@ class TdpBridge(ServiceInterface):
 
     @dbus_property(access=PropertyAccess.READ)
     def TdpLimitMax(self) -> 'u':
-        return self.maximum
+        return MAXIMUM_WATTS
 
     @dbus_property(access=PropertyAccess.READWRITE)
     def TdpLimit(self) -> 'u':
         return self.displayed_limit()
 
     def displayed_limit(self):
-        return max(MINIMUM_WATTS, min(self.maximum, round(min(self.actual.values()) / 1000)))
+        return max(MINIMUM_WATTS, min(MAXIMUM_WATTS, round(min(self.actual.values()) / 1000)))
 
     @TdpLimit.setter
     async def TdpLimit(self, watts: 'u'):
         async with self.lock:
-            maximum = self.get_ceiling()
-            if not MINIMUM_WATTS <= watts <= maximum:
-                raise DBusError(ErrorType.INVALID_ARGS, f"Choose a limit from {MINIMUM_WATTS} to {maximum} W.")
+            if not MINIMUM_WATTS <= watts <= MAXIMUM_WATTS:
+                raise DBusError(
+                    ErrorType.INVALID_ARGS,
+                    f"Choose a limit from {MINIMUM_WATTS} to {MAXIMUM_WATTS} W.",
+                )
             try:
                 await self.apply(watts)
             except PowerError as error:
                 raise DBusError(ErrorType.FAILED, str(error)) from error
             self.requested = watts
-            changed = {"TdpLimit": self.displayed_limit()}
-            if self.maximum != maximum:
-                self.maximum = maximum
-                changed = {"TdpLimitMax": maximum, "TdpLimit": self.displayed_limit()}
-            self.emit_properties_changed(changed)
+            self.emit_properties_changed({"TdpLimit": self.displayed_limit()})
 
     async def apply(self, watts):
         previous = await asyncio.to_thread(self.backend.read)
-        milliwatts = min(watts, self.get_ceiling()) * 1000
-        target = Limits(milliwatts, milliwatts, milliwatts)
-        if equivalent(previous, target):
+        if watts is None:
+            # Keep firmware defaults unless an individual limit exceeds the ceiling.
+            target = capped(previous)
+        else:
+            milliwatts = watts * 1000
+            target = Limits(milliwatts, milliwatts, milliwatts)
+        if equivalent(previous, target) and previous == capped(previous):
             self.actual = previous
             return
         try:
             await asyncio.to_thread(self.backend.write, target)
             actual = await asyncio.to_thread(self.backend.read)
-            if not equivalent(actual, target):
-                raise PowerError(f"Ryzen SMU read back {actual.values()} mW after requesting {watts} W.")
+            if not equivalent(actual, target) or actual != capped(actual):
+                raise PowerError(f"Ryzen SMU read back {actual.values()} mW after requesting {target.values()} mW.")
         except PowerError:
-            # If AC disappeared during a partial write, restore within the battery ceiling.
-            limit = self.get_ceiling() * 1000
-            restore = Limits(*(min(value, limit) for value in previous.values()))
-            await asyncio.to_thread(self.backend.write, restore)
+            await asyncio.to_thread(self.backend.write, capped(previous))
             self.actual = await asyncio.to_thread(self.backend.read)
             raise
         self.actual = actual
@@ -135,25 +129,17 @@ class TdpBridge(ServiceInterface):
             except TimeoutError:
                 pass
             async with self.lock:
-                ceiling = self.get_ceiling()
                 new_suspend_time = elapsed_in_suspend()
                 resumed = new_suspend_time - suspend_time > 0.5
                 suspend_time = new_suspend_time
-                changed_ceiling = self.maximum != ceiling
                 iterations += 1
-                if not (changed_ceiling or resumed or (self.requested is not None and iterations >= 5)):
+                if not resumed and iterations < 5:
                     continue
                 iterations = 0
-                if self.requested is not None:
-                    # apply() reads the actual limit and only writes if firmware has changed it.
-                    await self.apply(min(self.requested, ceiling))
-                else:
-                    self.actual = await asyncio.to_thread(self.backend.read)
-                self.maximum = ceiling
-                changed = {"TdpLimit": self.displayed_limit()}
-                if changed_ceiling:
-                    changed["TdpLimitMax"] = ceiling
-                self.emit_properties_changed(changed)
+                previous = self.displayed_limit()
+                await self.apply(self.requested)
+                if self.displayed_limit() != previous:
+                    self.emit_properties_changed({"TdpLimit": self.displayed_limit()})
 
     async def restore(self):
         async with self.lock:
@@ -162,17 +148,19 @@ class TdpBridge(ServiceInterface):
             current = await asyncio.to_thread(self.backend.read)
             if not equivalent(current, self.last_applied):
                 return
-            ceiling = self.get_ceiling() * 1000
-            target = Limits(*(min(value, ceiling) for value in self.original.values()))
-            await asyncio.to_thread(self.backend.write, target)
-            if not equivalent(await asyncio.to_thread(self.backend.read), target):
-                raise PowerError("Firmware did not accept the original limits during shutdown.")
+            target = capped(self.original)
+            if current != target:
+                await asyncio.to_thread(self.backend.write, target)
+                actual = await asyncio.to_thread(self.backend.read)
+                if not equivalent(actual, target) or actual != capped(actual):
+                    raise PowerError("Firmware did not accept the capped original limits during shutdown.")
 
 
 async def serve():
     verify_model_and_driver()
     backend = RyzenAdj(BASE / "ryzenadj")
     bridge = TdpBridge(backend, await asyncio.to_thread(backend.read))
+    await bridge.apply(None)
     bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
     bus.export(OBJECT_PATH, bridge)
     await bus.request_name(BUS_NAME)

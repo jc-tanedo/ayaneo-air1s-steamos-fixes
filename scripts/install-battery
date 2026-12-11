@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+battery_service=ayaneo-air1s-battery.service
+battery_description='Stop charging at a chosen percentage'
+battery_blocker=
+charge_modes=$(tr -d '[]' 2>/dev/null </sys/class/power_supply/BAT0/charge_behaviour) || charge_modes=
+
+if [[ -n $native_controls_blocker ]]; then
+    battery_description='SteamOS power controls unavailable'
+    battery_blocker="$native_controls_blocker Uncheck Battery Charging Limit to continue."
+elif [[ " $charge_modes " != *' auto '* || " $charge_modes " != *' inhibit-charge '* ]]; then
+    battery_description='Kernel charging pause unavailable'
+    battery_blocker='The kernel does not expose both Auto and Inhibit Charge for BAT0. Uncheck Battery Charging Limit to install the other selected fixes.'
+fi
+
+install_battery() {
+    local policy=org.ayaneo.Air1sBattery1.conf remote=ayaneo-air1s-battery.toml
+    local keep=62-ayaneo-air1s-battery.conf source="$project/battery"
+
+    sudo -n install -D -m 0644 -- "$source/charge-limit.py" /etc/ayaneo-air1s-battery/charge-limit.py
+    sudo -n install -m 0644 -- "$source/systemd/$battery_service" "$units/$battery_service"
+    sudo -n install -D -m 0644 -- "$source/config/$policy" "/etc/dbus-1/system.d/$policy"
+    sudo -n install -D -m 0644 -- "$source/config/$remote" "/etc/steamos-manager/remotes.d/$remote"
+    sudo -n install -m 0644 -- "$source/config/$keep" "/etc/atomic-update.conf.d/$keep"
+    sudo -n systemd-analyze verify "$units/$battery_service"
+}

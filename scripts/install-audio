@@ -18,12 +18,12 @@ fi
 
 if [[ ! -r $audio_device/modalias ]]; then
     audio_description='Awinic amplifier unavailable'
-    audio_blocker='SteamOS did not detect the AWDZ8830 amplifier. Uncheck Audio to choose the other fix.'
+    audio_blocker='SteamOS did not detect the AWDZ8830 amplifier. Uncheck Audio to install the other selected fixes.'
 elif [[ ! -r $audio_firmware ]] ||
      ! printf '%s  %s\n' d29703932b73a6588c131ea20d0f2d2cf76221018aa179984a758da2982dab15 "$audio_firmware" |
      sha256sum --status --check; then
     audio_description='Requires verified AYANEO firmware'
-    audio_blocker='Put the verified awinic_smartk_acf.bin from the AYANEO ZIP in firmware/ as described in README.md. Uncheck Audio to continue with TDP Controls only.'
+    audio_blocker='Put the verified awinic_smartk_acf.bin from the AYANEO ZIP in firmware/ as described in README.md. Uncheck Audio to install the other selected fixes.'
 fi
 
 prepare_audio() {

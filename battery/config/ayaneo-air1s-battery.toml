@@ -1,0 +1,3 @@
+[BatteryChargeLimit1]
+bus_name = "org.ayaneo.Air1sBattery1"
+object_path = "/org/ayaneo/Air1sBattery1"

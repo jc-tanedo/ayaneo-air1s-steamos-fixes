@@ -2,15 +2,17 @@
 
 tdp_config=/etc/ayaneo-air1s-tdp
 tdp_cache="/home/.steamos/ayaneo-air1s-tdp/$kernel"
-tdp_description='Native Gaming Mode power limit'
+tdp_description='Gaming Mode power limit up to 20 W'
 tdp_blocker=
+tdp_service=ayaneo-air1s-tdp.service
+tdp_timer=ayaneo-air1s-tdp-rebuild.timer
 
-if [[ $(id -un) != deck ]] || ! grep -Fq 'AMD Ryzen 7 7840U' /proc/cpuinfo; then
-    tdp_description='Requires a Ryzen 7 7840U and the deck account'
-    tdp_blocker='TDP Controls is supported on an Air 1S with Ryzen 7 7840U in the SteamOS deck account. Uncheck TDP Controls to install Audio only.'
-elif ! python3 -c 'import dbus_next' >/dev/null 2>&1; then
-    tdp_description='SteamOS D-Bus Python package unavailable'
-    tdp_blocker='TDP Controls needs the SteamOS python-dbus-next package. Uncheck TDP Controls to install Audio only.'
+if ! grep -Fq 'AMD Ryzen 7 7840U' /proc/cpuinfo; then
+    tdp_description='Requires a Ryzen 7 7840U'
+    tdp_blocker='TDP Controls requires a Ryzen 7 7840U. Uncheck it to install the other selected fixes.'
+elif [[ -n $native_controls_blocker ]]; then
+    tdp_description='SteamOS power controls unavailable'
+    tdp_blocker="$native_controls_blocker Uncheck TDP Controls to continue."
 fi
 
 prepare_tdp() {
@@ -26,8 +28,8 @@ prepare_tdp() {
 }
 
 install_tdp() {
-    local bridge=ayaneo-air1s-tdp.service rebuild=ayaneo-air1s-tdp-rebuild.service
-    local timer=ayaneo-air1s-tdp-rebuild.timer policy=org.ayaneo.Air1sTdp1.conf
+    local bridge="$tdp_service" rebuild=ayaneo-air1s-tdp-rebuild.service
+    local timer="$tdp_timer" policy=org.ayaneo.Air1sTdp1.conf
     local remote=ayaneo-air1s-tdp.toml keep=61-ayaneo-air1s-tdp.conf
     local source="$project/tdp"
 
@@ -55,16 +57,4 @@ install_tdp() {
     sudo -n install -m 0644 -- "$source/config/$keep" "/etc/atomic-update.conf.d/$keep"
 
     sudo -n systemd-analyze verify "$units/$bridge" "$units/$rebuild" "$units/$timer"
-    sudo -n busctl --system call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
-    sudo -n systemctl daemon-reload
-    sudo -n systemctl enable --now "$bridge" "$timer"
-    systemctl --user restart steamos-manager.service
-    for attempt in {1..20}; do
-        if steamosctl get-tdp-limit 2>/dev/null; then
-            return 0
-        fi
-        sleep 0.25
-    done
-    printf 'SteamOS did not expose TDP Controls. Check the TDP service log in README.md.\n' >&2
-    return 1
 }

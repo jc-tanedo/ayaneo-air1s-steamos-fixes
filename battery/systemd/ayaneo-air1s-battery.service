@@ -1,0 +1,15 @@
+[Unit]
+Description=AYANEO Air 1S battery charge limit for SteamOS
+After=dbus.service systemd-udev-trigger.service
+Requires=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.ayaneo.Air1sBattery1
+ExecStart=/usr/bin/python3 -s /etc/ayaneo-air1s-battery/charge-limit.py
+ExecStopPost=/usr/bin/python3 -s /etc/ayaneo-air1s-battery/charge-limit.py --release
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
