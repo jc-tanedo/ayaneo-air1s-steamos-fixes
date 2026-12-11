@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+bundle=/etc/ayaneo-air1s-audio
+firmware=/usr/lib/firmware/aw87xxx_acf_air1s.bin
+cache=/home/.steamos/ayaneo-air1s-audio
+writable=0
+
+remove_owned_file() {
+    local target=$1 reference=$2
+    [[ -f $target && ! -L $target && -f $reference ]] || return 0
+    cmp -s -- "$target" "$reference" || return 0
+    if pacman -Qo -- "$target" >/dev/null 2>&1; then return 0; fi
+    if (( ! writable )) && steamos-readonly status >/dev/null; then
+        trap 'steamos-readonly enable' EXIT
+        steamos-readonly disable
+    fi
+    writable=1
+    rm -- "$target"
+}
+
+# Earlier releases didn't track ownership of the firmware. A manually installed
+# vendor copy is byte-identical, so keep it unless repair recorded creating it.
+if [[ -f $bundle/installed-firmware ]]; then
+    remove_owned_file "$firmware" "$bundle/aw87xxx_acf_air1s.bin"
+fi
+for module in "$cache"/*/snd-soc-aw87xxx.ko; do
+    [[ -f $module ]] || continue
+    version=${module%/*}
+    version=${version##*/}
+    target="/usr/lib/modules/$version/updates/snd-soc-aw87xxx.ko"
+    if [[ -f $target ]]; then
+        remove_owned_file "$target" "$module"
+        if [[ ! -e $target ]]; then depmod -a "$version"; fi
+    fi
+done

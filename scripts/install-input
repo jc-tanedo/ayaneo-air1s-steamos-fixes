@@ -47,6 +47,17 @@ prepare_gyro() {
     fi
 }
 
+restart_input() {
+    sudo -n systemctl daemon-reload
+    if ! sudo -n systemctl restart inputplumber.service; then
+        printf 'InputPlumber failed to start with the input fixes. Restoring the SteamOS service.\n' >&2
+        sudo -n rm -f -- "$units/inputplumber.service.d/$input_dropin"
+        sudo -n systemctl daemon-reload
+        sudo -n systemctl restart inputplumber.service
+        return 1
+    fi
+}
+
 install_input() {
     local dropins="$units/inputplumber.service.d"
     sudo -n install -d -m 0755 -- "$input_config" "$dropins"
@@ -56,7 +67,7 @@ install_input() {
     sudo -n install -m 0644 -- "$input_source/systemd/$input_dropin" "$dropins/"
     sudo -n install -m 0644 -- "$input_source/config/63-ayaneo-air1s-input.conf" /etc/atomic-update.conf.d/
 
-    if [[ $gyro_selected == ON ]]; then
+    if [[ ${refresh[gyro]} == ON ]]; then
         sudo -n install -m 0755 -- "$input_source/build-inputplumber" "$input_source/rebuild-gyro" "$input_config/"
         sudo -n install -m 0644 -- "$input_source/inputplumber-gyro.patch" "$input_config/"
         if [[ -n $gyro_binary ]]; then
@@ -67,23 +78,19 @@ install_input() {
             "$input_source/systemd/ayaneo-air1s-gyro-rebuild.service" "$units/"
         sudo -n rm -f -- /run/systemd/system/inputplumber.service.d/65-air1s-gyro-trial.conf
     fi
-    if [[ $buttons_selected == ON ]]; then
+    if [[ ${refresh[buttons]} == ON ]]; then
         sudo -n install -m 0644 -- /dev/null "$input_config/buttons-enabled"
         sudo -n rm -f -- /run/systemd/system/inputplumber.service.d/66-air1s-guide-trial.conf
     fi
-    sudo -n systemctl daemon-reload
-    if ! sudo -n systemctl restart inputplumber.service; then
-        printf 'InputPlumber failed to start with the input fixes. Restoring the SteamOS service.\n' >&2
-        sudo -n rm -f -- "$dropins/$input_dropin"
-        sudo -n systemctl daemon-reload
-        sudo -n systemctl restart inputplumber.service
-        return 1
+    # remove_input restarts the shared service after changing both markers.
+    if [[ ${remove[gyro]} == OFF && ${remove[buttons]} == OFF ]]; then
+        restart_input
     fi
-    if [[ $gyro_selected == ON ]]; then
+    if [[ ${refresh[gyro]} == ON ]]; then
         sudo -n systemctl enable --now "$input_timer"
         printf '\nGyro Controls installed. Choose Gyro to Mouse in a game’s Steam Input layout.\n'
     fi
-    if [[ $buttons_selected == ON ]]; then
+    if [[ ${refresh[buttons]} == ON ]]; then
         if [[ -e /etc/inputplumber/devices.d/50-ayaneo_air_1s.yaml ]]; then
             printf '\nController Buttons is enabled. InputPlumber is using your custom Air 1S device profile.\n'
         else

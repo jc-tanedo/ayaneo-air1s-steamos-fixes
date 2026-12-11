@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+source "$(dirname "$0")/source-revisions"
+output=${1:?Specify a new source directory}
+mkdir -- "$output"
+checkout=$(mktemp -d)
+trap 'rm -rf -- "$checkout"' EXIT
+git init -q "$checkout"
+git -C "$checkout" fetch -q --depth=1 https://github.com/Kimplul/hid-tmff2.git "$tmff_revision"
+[[ $(git -C "$checkout" rev-parse "$tmff_revision:deps/hid-tminit") == "$tminit_revision" ]]
+git -C "$checkout" archive "$tmff_revision" Kbuild LICENSE src udev/71-thrustmaster-steamdeck.rules | tar -x -C "$output"
+git -C "$checkout" fetch -q --depth=1 https://github.com/Kimplul/hid-tminit.git "$tminit_revision"
+mkdir -p -- "$output/deps/hid-tminit"
+git -C "$checkout" archive "$tminit_revision" Kbuild LICENSE '*.c' '*.h' | tar -x -C "$output/deps/hid-tminit"
+# Build all three upstream modules with one copy of Valve's kernel toolchain.
+printf '\nobj-m += deps/hid-tminit/\n' >> "$output/Kbuild"

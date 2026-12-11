@@ -9,6 +9,7 @@
 | **Controller Buttons** | The AYANEO button opens Steam. The extra left and right top buttons appear as L4 and R4. |
 | **Joystick Lights** | Color, brightness, and on/off in the stock Gaming Mode menu. Active charging takes priority with a red indicator. |
 | **Hostname** | Optionally name the handheld `air1s` on the network and in the terminal prompt. |
+| **Thrustmaster Wheels** | Optional USB racing wheel force feedback with `hid-tmff2`. |
 
 Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
 
@@ -23,9 +24,22 @@ Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
 
 2. If you're installing Audio, follow **Get the audio firmware** below. First-time driver and gyro backport builds need internet access.
 
-3. Run `bash install.sh`. The six hardware fixes start selected. Select **Hostname** if you want to rename the handheld. Use **↑/↓** to move, **Space** to toggle, and **Enter** to install. Konsole will ask for your SteamOS sudo password. If you need to set one, run `passwd` first.
+3. Run `bash install.sh`. On a fresh install, the six **Recommended** hardware fixes start checked and both **Optional** items (Hostname and Thrustmaster Wheels) start unchecked. On later runs the installer checks the fixes it finds on your handheld, including those installed with an older version.
+
+   Use **↑/↓** to move and **Enter** or **Space** to toggle a fix. **Tab** jumps to **Apply selection**. Activate it to install or refresh checked fixes and uninstall any installed fixes you unchecked. **Uninstall all** clears the checkboxes so you can review or edit the selection before applying. **Esc** cancels. Konsole asks for your SteamOS sudo password when you apply. If you need to set one, run `passwd` first.
 
 4. Reboot if you installed Audio, then return to Gaming Mode. TDP is under **Quick Access → Performance → Thermal Power (TDP) Limit**. The battery charge limit is in power settings, and **Joystick Lights** is under **Settings → Customization**. The controller briefly reconnects when you install Gyro Controls or Controller Buttons.
+
+<details>
+<summary><strong>What gets removed?</strong></summary>
+
+Uninstalling a fix removes its boot services, rebuild timers, update rules and project-owned files. Gyro Controls and Controller Buttons can be removed independently. Removing Battery Charging Limit releases a charging pause owned by the fix and clears its saved limit. Removing Joystick Lights clears its saved color and returns control to the handheld firmware.
+
+Reboot after removing Audio to clear the running speaker route. The installer keeps your original firmware download and leaves pre-existing or untracked firmware under `/usr/lib/firmware/` in place. Removing Hostname restores the previous name if the current name is still `air1s`. Older installer versions did not save the previous name, so those installations use `steamdeck` as the fallback.
+
+After you apply an empty selection, later runs start with every option unchecked.
+
+</details>
 
 <details>
 <summary><strong>Get the audio firmware</strong></summary>
@@ -94,6 +108,19 @@ The installer remembers your lighting settings across reboots. After a SteamOS u
 </details>
 
 <details>
+<summary><strong>Set up a Thrustmaster racing wheel</strong></summary>
+
+1. Unplug the wheel. In the installer, check **Optional → Thrustmaster Wheels** and activate **Apply selection**. The first install downloads pinned driver sources and Valve’s signed build packages.
+2. Reboot, then plug the wheel into the dock or handheld. In a game with wheel support, select the wheel and enable force feedback. If the game ignores wheel input, try disabling Steam Input for that game.
+3. To remove the driver, uncheck **Thrustmaster Wheels**, apply and reboot.
+
+Upstream supports the T300RS and T248 and lists several other models as experimental. The force-feedback module and both wheel initializers compiled against the tested Air 1S SteamOS kernel. Physical wheel operation on the handheld still needs verification. [Upstream compatibility and troubleshooting](https://github.com/Kimplul/hid-tmff2#readme)
+
+After a SteamOS update, the rebuild timer restores the modules for the running kernel. A new kernel needs internet access and matching Valve headers. If the wheel was connected during recovery, reboot with it unplugged, then reconnect. Check recovery with `journalctl -u ayaneo-air1s-wheel-rebuild.service -b`.
+
+</details>
+
+<details>
 <summary><strong>Restart Steam and the system hostname</strong></summary>
 
 Turn on **Steam → Settings → System → Enable Developer Mode** to make **Restart Steam** available in the stock **Steam → Power** menu. Restart Steam reloads the client without rebooting SteamOS. [Valve's Developer Mode instructions](https://partner.steamgames.com/doc/steamhardware/loadgames)
@@ -113,6 +140,7 @@ Select **Hostname** in the installer to set the system name to `air1s` and prese
 | Gyro Controls and Controller Buttons | Installs the selected input fixes under `/etc/ayaneo-air1s-input/` and adds an InputPlumber service override. Gyro builds are cached by InputPlumber version and refreshed by `ayaneo-air1s-gyro-rebuild.timer`. The button profile is generated from the stock profile at service startup. An existing custom Air 1S profile takes precedence. |
 | Joystick Lights | Installs the LED module, saved color and brightness, and rebuild tools under `/etc/ayaneo-air1s-led/`. Registers a Steam-compatible, three-channel LED device and starts a kernel rebuild timer. |
 | Hostname | Updates `/etc/hostname` through systemd's `hostnamectl`. |
+| Thrustmaster Wheels | Keeps pinned source and a per-kernel build cache in `/etc/ayaneo-air1s-wheel/`. Installs three modules in the kernel’s `updates/ayaneo-air1s-wheel/` directory, a wheel-specific hidraw access rule, module-loading rules, and a rebuild timer. The worker temporarily unlocks the OS image when needed and restores its read-only setting. |
 | All fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
 
 View the current TDP range, TDP limit, and battery charge limit. A charge limit of `-1` means unrestricted charging.
@@ -148,6 +176,7 @@ sudo journalctl -b -u ayaneo-air1s-led.service -u ayaneo-air1s-led-rebuild.servi
 - **Gyro Controls and Controller Buttons** build on ShadowBlip's InputPlumber. The gyro backport follows its Steam Deck HID motion conversions and SDL's report layout. The button fix follows bl1nk's Air 1S key mapping. [InputPlumber](https://github.com/ShadowBlip/InputPlumber) · [Upstream motion conversion](https://github.com/ShadowBlip/InputPlumber/commit/8a47f61) · [Air 1S button mapping](https://github.com/ShadowBlip/InputPlumber/pull/637) · [SDL's Steam Deck motion decoding](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_steamdeck.c) · [Valve's Steam Input guide](https://store.steampowered.com/news/group/45479024/view/508485755865138098)
 - **Joystick Lights** builds on Tiago Silva's `ayaneo-leds` driver and ShadowBlip's `ayaneo-platform` LED protocol work. The stock menu integration follows the compatibility work documented by kndclark and the Legion Go S LED interface. [Driver provenance](led/driver/UPSTREAM.md) · [SteamOS compatibility report](https://github.com/ValveSoftware/SteamOS/issues/2371) · [Kernel LED interface](https://mjmwired.net/kernel/Documentation/ABI/testing/sysfs-driver-hid-lenovo-go-s)
 - **SteamOS integration** uses Valve's SteamOS Manager and signed packages, Python's dbus-next for the TDP and battery bridges, and systemd for boot and recovery. [SteamOS Manager extension documentation](https://github.com/OpenGamingCollective/steamos-manager#interoperability) · [Valve's update preservation notes](https://store.steampowered.com/news/app/1675200/view/4676514574283544994) · [dbus-next](https://github.com/altdesktop/python-dbus-next) · [systemd](https://systemd.io/)
+- **Thrustmaster Wheels** uses Kimplul and contributors’ force-feedback driver, its HID and USB wheel initializers, and its Steam Deck hidraw access rules. [Pinned hid-tmff2 source](https://github.com/Kimplul/hid-tmff2/tree/de19c2c3a18e9d1d3dc4e89eae13d8413e3353d2) · [Pinned hid-tminit source](https://github.com/Kimplul/hid-tminit/tree/8c4547288a6c182ed4ff131e36f710f11a76c4a9)
 - **Installer and verification** use Python curses for the checklist, pacman and GnuPG for package selection and signatures, and Linux's AMDGPU sensor to check power draw. Podman and the official Rust image provide the build environment for the InputPlumber backport. [Python curses](https://docs.python.org/3/library/curses.html) · [pacman](https://archlinux.org/pacman/) · [GnuPG](https://gnupg.org/) · [AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html) · [Podman](https://podman.io/) · [Official Rust container image](https://hub.docker.com/_/rust)
 
 The project scripts use [GPL version 2](LICENSE). The vendored drivers retain their upstream notices. RyzenAdj is downloaded from its pinned upstream release and built locally under its upstream license. The InputPlumber source and gyro patch use [InputPlumber's GPL-3.0-or-later license](https://github.com/ShadowBlip/InputPlumber/blob/v0.78.0/LICENSE).

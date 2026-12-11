@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+bundle=$(cd -- "$(dirname -- "$0")" && pwd)
+source "$bundle/module-paths"
+source "$bundle/source-revisions"
+kernel=$(uname -r)
+cache="$bundle/cache/$tmff_revision/$kernel"
+target="/usr/lib/modules/$kernel/updates/ayaneo-air1s-wheel"
+
+make_writable() {
+    if steamos-readonly status >/dev/null; then
+        trap 'steamos-readonly enable' EXIT
+        trap 'exit 143' TERM
+        trap 'exit 130' INT
+        steamos-readonly disable
+    fi
+}
+
+installed() {
+    local name path
+    for name in "${wheel_names[@]}"; do
+        cmp -s -- "$cache/$name.ko" "$target/$name.ko" || return 1
+        path=$(modinfo -n "$name" 2>/dev/null) || return 1
+        [[ $path -ef $target/$name.ko ]] || return 1
+    done
+}
+
+case ${1:-} in
+    recover)
+        if wheel_has_other_install; then
+            printf 'Another installation provides the Thrustmaster modules. Leaving it in place.\n' >&2
+            exit 1
+        fi
+        if installed; then exit 0; fi
+        if ! wheel_modules_match "$cache"; then
+            "$bundle/build-module" "$cache" "$bundle/source/$tmff_revision" tmff
+            wheel_modules_match "$cache"
+        fi
+        make_writable
+        install -d -m 0755 -- "$target"
+        for name in "${wheel_names[@]}"; do
+            install -m 0644 -- "$cache/$name.ko" "$target/$name.ko.new"
+            mv -fT -- "$target/$name.ko.new" "$target/$name.ko"
+        done
+        depmod -a "$kernel"
+        installed
+        ;;
+    remove)
+        for dir in /usr/lib/modules/*/updates/ayaneo-air1s-wheel; do
+            [[ -d $dir ]] || continue
+            make_writable
+            for name in "${wheel_names[@]}"; do
+                rm -f -- "$dir/$name.ko" "$dir/$name.ko.new"
+            done
+            version=${dir%/updates/*}
+            depmod -a "${version##*/}"
+            rmdir -- "$dir"
+        done
+        ;;
+    *) exit 2 ;;
+esac

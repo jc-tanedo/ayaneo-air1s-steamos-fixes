@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+wheel_names=(hid-tmff-new hid-tminit-new usb-tminit-new)
+
+wheel_modules_match() {
+    local dir=$1 name vermagic
+    for name in "${wheel_names[@]}"; do
+        [[ -f $dir/$name.ko ]] || return 1
+        [[ $(modinfo -F name "$dir/$name.ko") == "${name//-/_}" ]] || return 1
+        vermagic=$(modinfo -F vermagic "$dir/$name.ko") || return 1
+        [[ ${vermagic%% *} == "$kernel" ]] || return 1
+    done
+}
+
+wheel_has_other_install() {
+    local name path
+    for name in "${wheel_names[@]}"; do
+        if path=$(modinfo -n "$name" 2>/dev/null); then
+            # depmod can still name our old path after an update removes its file.
+            [[ ${path#/usr} == "/lib/modules/$kernel/updates/ayaneo-air1s-wheel/$name.ko" ]] || return 0
+        fi
+    done
+    return 1
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore the Thrustmaster wheel modules for the current SteamOS kernel
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/etc/ayaneo-air1s-wheel/manage-modules recover
+TimeoutStartSec=15min

@@ -75,6 +75,7 @@ repair_amplifier() {
         fi
         if (( need_firmware )); then
             install -m 0644 -- "$bundle/aw87xxx_acf_air1s.bin" "$firmware"
+            touch "$bundle/installed-firmware"
         fi
         if (( need_module )); then
             install -D -m 0644 -- "$cache/snd-soc-aw87xxx.ko" "$target"

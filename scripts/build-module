@@ -18,6 +18,10 @@ case "${3:-audio}" in
         module=ayaneo-leds
         kbuild_options=()
         ;;
+    tmff)
+        module=hid-tmff-new
+        kbuild_options=()
+        ;;
     *)
         printf 'Unknown module type: %s\n' "$3" >&2
         exit 2
@@ -67,13 +71,23 @@ else
     "${build_command[@]}"
 fi
 
-built_module="$work/driver/$module.ko"
-[[ $(modinfo -F name "$built_module") == "${module//-/_}" ]]
-[[ $(modinfo -F vermagic "$built_module" | cut -d ' ' -f 1) == "$kernel" ]]
-if [[ $module == snd-soc-aw87xxx ]]; then
-    [[ $(modinfo -F alias "$built_module") == 'acpi*:AWDZ8830:*' ]]
+modules=("$module")
+if [[ ${3:-audio} == tmff ]]; then
+    modules+=(deps/hid-tminit/hid-tminit-new deps/hid-tminit/usb-tminit-new)
+    mkdir -p -- "$output"
 fi
-staged_output=$(mktemp -- "$output.XXXXXXXX")
-install -m 0644 -- "$built_module" "$staged_output"
-mv -fT -- "$staged_output" "$output"
-staged_output=
+for relative in "${modules[@]}"; do
+    built_module="$work/driver/$relative.ko"
+    name=${relative##*/}
+    [[ $(modinfo -F name "$built_module") == "${name//-/_}" ]]
+    [[ $(modinfo -F vermagic "$built_module" | cut -d ' ' -f 1) == "$kernel" ]]
+    if [[ $module == snd-soc-aw87xxx ]]; then
+        [[ $(modinfo -F alias "$built_module") == 'acpi*:AWDZ8830:*' ]]
+    fi
+    target=$output
+    if [[ ${3:-audio} == tmff ]]; then target="$output/$name.ko"; fi
+    staged_output=$(mktemp -- "$target.XXXXXXXX")
+    install -m 0644 -- "$built_module" "$staged_output"
+    mv -fT -- "$staged_output" "$target"
+    staged_output=
+done

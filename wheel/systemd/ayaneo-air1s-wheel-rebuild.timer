@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the AYANEO Air 1S Thrustmaster wheel driver after a SteamOS update
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=10min
+AccuracySec=15s
+Unit=ayaneo-air1s-wheel-rebuild.service
+
+[Install]
+WantedBy=timers.target

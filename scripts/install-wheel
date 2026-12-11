@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-2.0-only
+wheel_config=/etc/ayaneo-air1s-wheel
+wheel_timer=ayaneo-air1s-wheel-rebuild.timer
+wheel_worker=ayaneo-air1s-wheel-rebuild.service
+wheel_description='Force feedback for USB racing wheels'
+wheel_blocker=
+source "$project/wheel/source-revisions"
+source "$project/wheel/module-paths"
+wheel_source="$wheel_config/source/$tmff_revision"
+wheel_cache="$wheel_config/cache/$tmff_revision/$kernel"
+if wheel_has_other_install; then
+    wheel_blocker='An independent Thrustmaster driver is installed. Uncheck Thrustmaster Wheels to keep it.'
+fi
+
+prepare_wheel() {
+    if [[ ! -d $wheel_source ]]; then
+        "$project/wheel/fetch-source" "$work/wheel-source"
+        wheel_source="$work/wheel-source"
+    fi
+    if ! wheel_modules_match "$wheel_cache"; then
+        "$project/scripts/build-module" "$work/wheel-modules" "$wheel_source" tmff
+    fi
+}
+
+install_wheel() {
+    local files="$project/wheel"
+    if [[ -e $units/$wheel_timer ]]; then
+        sudo -n systemctl stop "$wheel_timer" "$wheel_worker"
+    fi
+    sudo -n install -d -m 0755 -- "$wheel_config/source" "$wheel_cache"
+    if [[ $wheel_source == "$work/wheel-source" ]]; then
+        # Copy as root, preserving the source layout. Publish only a complete tree.
+        local stage
+        stage=$(sudo -n mktemp -d -- "$wheel_config/source/.stage.XXXXXXXX")
+        sudo -n cp -R -- "$wheel_source/." "$stage/"
+        sudo -n chmod 0755 "$stage"
+        sudo -n mv -T -- "$stage" "$wheel_config/source/$tmff_revision"
+    fi
+    if [[ -d $work/wheel-modules ]]; then
+        sudo -n install -m 0644 -- "$work/wheel-modules/"*.ko "$wheel_cache/"
+    fi
+    sudo -n install -m 0755 -- "$files/manage-modules" "$project/scripts/build-module" "$wheel_config/"
+    sudo -n install -m 0644 -- "$project/scripts/build-sdk" "$files/module-paths" "$files/source-revisions" "$wheel_config/"
+    sudo -n install -m 0644 -- "$files/systemd/"* "$units/"
+    sudo -n install -D -m 0644 -- "$files/66-ayaneo-air1s-wheel.conf" "$keep_dir/66-ayaneo-air1s-wheel.conf"
+    sudo -n systemctl daemon-reload
+    sudo -n systemctl start "$wheel_worker"
+    sudo -n install -D -m 0644 -- "$wheel_source/udev/71-thrustmaster-steamdeck.rules" /etc/udev/rules.d/71-ayaneo-air1s-wheel.rules
+    sudo -n install -D -m 0644 -- "$files/66-ayaneo-air1s-wheel-modprobe.conf" /etc/modprobe.d/66-ayaneo-air1s-wheel-modprobe.conf
+    sudo -n udevadm control --reload
+    sudo -n systemctl enable --now "$wheel_timer"
+    printf 'Thrustmaster Wheels installed. Reboot with the wheel unplugged, then connect it.\n'
+}
+
+remove_wheel() {
+    remove_unit "$wheel_timer"
+    remove_unit "$wheel_worker"
+    sudo -n rm -f -- /etc/modprobe.d/66-ayaneo-air1s-wheel-modprobe.conf /etc/udev/rules.d/71-ayaneo-air1s-wheel.rules
+    sudo -n udevadm control --reload
+    sudo -n "$wheel_config/manage-modules" remove
+    sudo -n rm -f -- "$keep_dir/66-ayaneo-air1s-wheel.conf"
+    sudo -n rm -rf -- "$wheel_config"
+    printf 'Reboot to clear any wheel modules still in use.\n'
+}

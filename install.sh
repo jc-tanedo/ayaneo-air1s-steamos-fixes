@@ -53,10 +53,17 @@ source "$project/scripts/install-tdp"
 source "$project/scripts/install-battery"
 source "$project/scripts/install-input"
 source "$project/scripts/install-led"
+source "$project/scripts/install-wheel"
+
+source "$project/scripts/manage-fixes"
+
+# SteamOS runs this UI as the deck user. Avoid applying two stale selections.
+exec 9>"${XDG_RUNTIME_DIR:?Open Konsole in a SteamOS session}/ayaneo-air1s-installer.lock"
+flock -n 9 || { printf 'Another Air 1S installer is open.\n' >&2; exit 1; }
 
 hostname_description="Set the system hostname to air1s"
 hostname_blocker=
-fixes=(audio tdp battery gyro buttons led hostname)
+fixes=(audio tdp battery gyro buttons led hostname wheel)
 declare -A labels=(
     [audio]='Audio'
     [tdp]='TDP Controls'
@@ -65,67 +72,106 @@ declare -A labels=(
     [buttons]='Controller Buttons'
     [led]='Joystick Lights'
     [hostname]='Hostname'
+    [wheel]='Thrustmaster Wheels'
 )
+declare -A groups=([hostname]=Optional [wheel]=Optional)
+declare -A installed remove refresh
+fresh=1
+[[ ! -d $history ]] || fresh=0
 for fix in "${fixes[@]}"; do
-    printf -v "${fix}_selected" '%s' ON
+    installed[$fix]=OFF
+    if [[ -f ${evidence[$fix]} ]]; then
+        installed[$fix]=ON
+        fresh=0
+    fi
 done
-hostname_selected=OFF
-menu_message='First-time builds may require internet access.'
+for fix in "${fixes[@]}"; do
+    state=${installed[$fix]}
+    if (( fresh )) && [[ ${groups[$fix]:-Recommended} == Recommended ]]; then state=ON; fi
+    printf -v "${fix}_selected" '%s' "$state"
+done
+menu_message=''
 while true; do
     menu_args=(--message "$menu_message")
     for fix in "${fixes[@]}"; do
         description="${fix}_description"
         selected_flag="${fix}_selected"
-        menu_args+=(--row "$fix" "${labels[$fix]}" "${!description}" "${!selected_flag}")
+        group=${groups[$fix]:-Recommended}
+        menu_args+=(--row "$fix" "${labels[$fix]}" "${!description}" "${!selected_flag}" "${installed[$fix]}" "$group")
     done
-    if selected=$(python3 "$project/scripts/select-fixes.py" "${menu_args[@]}" 3>&1 1>&2); then
-        [[ -n $selected ]] || exit 0
-    else
+    # A successful empty selection removes all installed fixes.
+    selected=$(python3 "$project/scripts/select-fixes.py" "${menu_args[@]}" 3>&1 1>&2) || {
         menu_result=$?
         (( menu_result == 1 )) && exit 0
         exit "$menu_result"
-    fi
+    }
 
     for fix in "${fixes[@]}"; do
         printf -v "${fix}_selected" '%s' OFF
     done
     menu_message=
     while IFS= read -r fix; do
+        [[ -n $fix ]] || continue
         [[ -n ${labels[$fix]:-} ]] || exit 1
         printf -v "${fix}_selected" '%s' ON
         blocker="${fix}_blocker"
-        if [[ -z $menu_message && -n ${!blocker} ]]; then
+        if [[ -z $menu_message && -n ${!blocker} && ${installed[$fix]} == OFF ]]; then
             menu_message=${!blocker}
         fi
     done <<< "$selected"
     [[ -n $menu_message ]] || break
 done
 
+for fix in "${fixes[@]}"; do
+    flag="${fix}_selected"
+    blocker="${fix}_blocker"
+    refresh[$fix]=${!flag}
+    remove[$fix]=OFF
+    if [[ ${installed[$fix]} == ON ]]; then
+        if [[ ${!flag} == OFF ]]; then
+            remove[$fix]=ON
+        elif [[ -n ${!blocker} ]]; then
+            refresh[$fix]=OFF
+            printf 'Keeping %s. Refresh unavailable: %s\n' "${labels[$fix]}" "${!blocker}"
+        fi
+    fi
+done
+
+if [[ -d $history && " ${refresh[*]} ${remove[*]} " != *" ON "* ]]; then
+    printf 'Selection already applied.\n'
+    exit 0
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-if [[ $audio_selected == ON ]]; then
+if [[ ${refresh[audio]} == ON ]]; then
     prepare_audio
 fi
-if [[ $tdp_selected == ON ]]; then
+if [[ ${refresh[tdp]} == ON ]]; then
     prepare_tdp
 fi
-if [[ $gyro_selected == ON ]]; then
+if [[ ${refresh[gyro]} == ON ]]; then
     prepare_gyro
 fi
-if [[ $led_selected == ON ]]; then
+if [[ ${refresh[led]} == ON ]]; then
     prepare_led
 fi
 
+if [[ ${refresh[wheel]} == ON ]]; then
+    prepare_wheel
+fi
+
 sudo -v
-if [[ $audio_selected == ON ]]; then
+sudo -n install -d -m 0755 -- "$history"
+if [[ ${refresh[audio]} == ON ]]; then
     install_audio
 fi
 native_services=()
-if [[ $tdp_selected == ON ]]; then
+if [[ ${refresh[tdp]} == ON ]]; then
     install_tdp
     native_services+=("$tdp_service" "$tdp_timer")
 fi
-if [[ $battery_selected == ON ]]; then
+if [[ ${refresh[battery]} == ON ]]; then
     install_battery
     native_services+=("$battery_service")
 fi
@@ -136,28 +182,46 @@ if (( ${#native_services[@]} )); then
     sudo -n systemctl restart "${native_services[@]}"
     systemctl --user restart steamos-manager.service
 fi
-if [[ $audio_selected == ON ]]; then
+if [[ ${refresh[audio]} == ON ]]; then
     printf '\nAudio installed. Reboot to apply speaker routing.\n'
 fi
-if [[ $tdp_selected == ON ]]; then
+if [[ ${refresh[tdp]} == ON ]]; then
     verify_steam_control "TDP Controls" get-tdp-limit
     printf '\nTDP Controls installed. Open Quick Access → Performance in Gaming Mode.\n'
 fi
-if [[ $battery_selected == ON ]]; then
+if [[ ${refresh[battery]} == ON ]]; then
     verify_steam_control "Battery Charging Limit" get-max-charge-level
     printf '\nBattery Charging Limit installed. Choose a percentage in Gaming Mode power settings.\n'
 fi
 
-if [[ $gyro_selected == ON || $buttons_selected == ON ]]; then
+if [[ ${refresh[gyro]} == ON || ${refresh[buttons]} == ON ]]; then
     install_input
 fi
 
-if [[ $led_selected == ON ]]; then
+if [[ ${refresh[led]} == ON ]]; then
     install_led
 fi
-if [[ $hostname_selected == ON ]]; then
-    sudo -n hostnamectl --static --transient set-hostname air1s
-    [[ $(hostnamectl --static) == air1s && $(hostnamectl --transient) == air1s ]]
-    sudo -n install -m 0644 -- "$project/config/65-ayaneo-air1s-hostname.conf" /etc/atomic-update.conf.d/
-    printf '\nSystem hostname is air1s.\n'
+if [[ ${refresh[hostname]} == ON ]]; then
+    install_hostname
 fi
+
+if [[ ${refresh[wheel]} == ON ]]; then
+    install_wheel
+fi
+
+# Complete new installations before removing any deselected fixes.
+for fix in audio tdp battery led hostname wheel; do
+    if [[ ${remove[$fix]} == ON ]]; then
+        "remove_$fix"
+        printf 'Removed %s.\n' "${labels[$fix]}"
+    fi
+done
+if [[ ${remove[gyro]} == ON || ${remove[buttons]} == ON ]]; then
+    remove_input
+fi
+sudo -n systemctl daemon-reload
+if [[ ${remove[battery]} == ON || ${remove[tdp]} == ON ]]; then
+    sudo -n busctl --system call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
+    systemctl --user restart steamos-manager.service
+fi
+printf 'Selection applied.\n'

@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Existing releases already install these files, including separate input markers.
+history=/home/.steamos/ayaneo-air1s-installer
+keep_dir=/etc/atomic-update.conf.d
+hostname_keep="$keep_dir/65-ayaneo-air1s-hostname.conf"
+declare -A evidence=(
+    [audio]="$audio_config/restore-audio"
+    [tdp]="$tdp_config/tdp-bridge.py"
+    [battery]=/etc/ayaneo-air1s-battery/charge-limit.py
+    [gyro]="$input_config/gyro-enabled"
+    [buttons]="$input_config/buttons-enabled"
+    [led]="$led_config/recover-led"
+    [hostname]="$hostname_keep"
+    [wheel]="$wheel_config/manage-modules"
+)
+
+# Stop timers before their workers, including ones currently rebuilding.
+remove_unit() {
+    local unit=$1
+    [[ -e $units/$unit ]] || return 0
+    sudo -n systemctl stop "$unit"
+    if [[ $unit == *.timer ]] || grep -qx '\[Install\]' "$units/$unit"; then
+        sudo -n systemctl disable "$unit"
+    fi
+    sudo -n rm -f -- "$units/$unit"
+}
+
+remove_power_remote() {
+    local name=$1 interface=$2
+    sudo -n rm -f -- "/etc/dbus-1/system.d/org.ayaneo.${interface}.conf" \
+        "/etc/steamos-manager/remotes.d/ayaneo-air1s-${name}.toml"
+}
+
+remove_audio() {
+    remove_unit ayaneo-air1s-speaker-repair.timer
+    remove_unit ayaneo-air1s-speaker-repair.service
+    remove_unit ayaneo-air1s-speaker-route.service
+    sudo -n bash "$project/scripts/remove-audio-files"
+    sudo -n rm -rf -- /home/.steamos/ayaneo-air1s-audio "$audio_config"
+    sudo -n rm -f -- "$keep_dir/60-ayaneo-air1s-audio.conf"
+    printf 'Reboot to reset the speaker route and loaded driver.\n'
+}
+
+remove_tdp() {
+    remove_unit "$tdp_timer"
+    remove_unit ayaneo-air1s-tdp-rebuild.service
+    remove_unit "$tdp_service"
+    remove_power_remote tdp Air1sTdp1
+    sudo -n rm -f -- "$units/$tdp_service.d/20-kernel-match.conf" "$keep_dir/61-ayaneo-air1s-tdp.conf"
+    sudo -n rm -rf -- /home/.steamos/ayaneo-air1s-tdp "$tdp_config"
+}
+
+remove_battery() {
+    remove_unit "$battery_service"
+    # Also release a recorded hold if the service was already stopped.
+    if [[ -f /etc/ayaneo-air1s-battery/charge-state.json ]]; then
+        sudo -n python3 -s /etc/ayaneo-air1s-battery/charge-limit.py --release
+    fi
+    remove_power_remote battery Air1sBattery1
+    sudo -n rm -f -- "$keep_dir/62-ayaneo-air1s-battery.conf"
+    sudo -n rm -rf -- /etc/ayaneo-air1s-battery
+}
+
+remove_input() {
+    local feature
+    if [[ ${remove[gyro]} == ON ]]; then
+        remove_unit "$input_timer"
+        remove_unit ayaneo-air1s-gyro-rebuild.service
+        sudo -n rm -f -- "$input_config"/{build-inputplumber,rebuild-gyro,inputplumber-gyro.patch,inputplumber-[0-9]*}
+    fi
+    if [[ $gyro_selected == OFF && $buttons_selected == OFF ]]; then
+        sudo -n rm -f -- "$units/inputplumber.service.d/$input_dropin"
+        sudo -n systemctl daemon-reload
+        sudo -n systemctl restart inputplumber.service
+        sudo -n rm -f -- "$keep_dir/63-ayaneo-air1s-input.conf"
+        sudo -n rm -rf -- "$input_config"
+    else
+        for feature in gyro buttons; do
+            if [[ ${remove[$feature]} == ON ]]; then
+                sudo -n rm -f -- "${evidence[$feature]}"
+            fi
+        done
+        restart_input
+    fi
+}
+
+remove_led() {
+    remove_unit "$led_timer"
+    remove_unit ayaneo-air1s-led-rebuild.service
+    remove_unit "$led_service"
+    if [[ -r /sys/module/ayaneo_leds/version && -e $led_device/charging_priority ]] &&
+       [[ $(cat /sys/module/ayaneo_leds/version) == *-air1s-charge ]]; then
+        sudo -n rmmod ayaneo_leds
+    fi
+    sudo -n rm -f -- "$keep_dir/64-ayaneo-air1s-led.conf"
+    sudo -n rm -rf -- "$led_config"
+}
+
+install_hostname() {
+    if [[ ! -f $history/original-hostname ]]; then
+        local original=steamdeck
+        if [[ ${installed[hostname]} == OFF ]]; then original=$(hostnamectl --static); fi
+        printf '%s\n' "$original" > "$work/original-hostname"
+        sudo -n install -m 0644 -- "$work/original-hostname" "$history/"
+    fi
+    sudo -n install -m 0644 -- "$project/config/65-ayaneo-air1s-hostname.conf" "$hostname_keep"
+    sudo -n hostnamectl --static --transient set-hostname air1s
+    [[ $(hostnamectl --static) == air1s && $(hostnamectl --transient) == air1s ]]
+    printf 'System hostname is air1s.\n'
+}
+
+remove_hostname() {
+    local original=steamdeck
+    if [[ -f $history/original-hostname ]]; then original=$(cat "$history/original-hostname"); fi
+    if [[ $(hostnamectl --static) == air1s ]]; then
+        sudo -n hostnamectl --static --transient set-hostname "$original"
+    fi
+    sudo -n rm -f -- "$hostname_keep" "$history/original-hostname"
+}
