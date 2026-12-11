@@ -51,32 +51,42 @@ verify_steam_control() {
 source "$project/scripts/install-audio"
 source "$project/scripts/install-tdp"
 source "$project/scripts/install-battery"
+source "$project/scripts/install-input"
 
 audio_selected=ON
 tdp_selected=ON
 battery_selected=ON
+gyro_selected=ON
+buttons_selected=ON
 while true; do
     if ! selected=$(whiptail --title 'AYANEO Air 1S SteamOS fixes' \
         --notags --separate-output --ok-button Install --output-fd 3 \
-        --checklist $'Space toggles a fix. Enter installs the selected fixes.\nFirst-time driver builds require internet access.' \
-        17 74 3 \
+        --checklist $'Space toggles a fix. Enter installs the selected fixes.\nFirst-time builds may require internet access.' \
+        19 74 5 \
         audio "Audio · $audio_description" "$audio_selected" \
         tdp "TDP Controls · $tdp_description" "$tdp_selected" \
-        battery "Battery Charging Limit · $battery_description" "$battery_selected" 3>&1 1>&2); then
+        battery "Battery Charging Limit · $battery_description" "$battery_selected" \
+        gyro "Gyro Controls · $gyro_description" "$gyro_selected" \
+        buttons "Controller Buttons · $buttons_description" "$buttons_selected" 3>&1 1>&2); then
         exit 0
     fi
 
     audio_selected=OFF
     tdp_selected=OFF
     battery_selected=OFF
+    gyro_selected=OFF
+    buttons_selected=OFF
     while IFS= read -r fix; do
         case "$fix" in
             audio) audio_selected=ON ;;
             tdp) tdp_selected=ON ;;
             battery) battery_selected=ON ;;
+            gyro) gyro_selected=ON ;;
+            buttons) buttons_selected=ON ;;
         esac
     done <<< "$selected"
-    [[ $audio_selected == ON || $tdp_selected == ON || $battery_selected == ON ]] || exit 0
+    [[ $audio_selected == ON || $tdp_selected == ON || $battery_selected == ON ||
+       $gyro_selected == ON || $buttons_selected == ON ]] || exit 0
 
     if [[ $audio_selected == ON && -n $audio_blocker ]]; then
         whiptail --title 'Audio setup' --msgbox "$audio_blocker" 12 74
@@ -84,6 +94,10 @@ while true; do
         whiptail --title 'TDP setup' --msgbox "$tdp_blocker" 12 74
     elif [[ $battery_selected == ON && -n $battery_blocker ]]; then
         whiptail --title 'Battery setup' --msgbox "$battery_blocker" 12 74
+    elif [[ $gyro_selected == ON && -n $gyro_blocker ]]; then
+        whiptail --title 'Gyro setup' --msgbox "$gyro_blocker" 12 74
+    elif [[ $buttons_selected == ON && -n $buttons_blocker ]]; then
+        whiptail --title 'Controller button setup' --msgbox "$buttons_blocker" 12 74
     else
         break
     fi
@@ -96,6 +110,9 @@ if [[ $audio_selected == ON ]]; then
 fi
 if [[ $tdp_selected == ON ]]; then
     prepare_tdp
+fi
+if [[ $gyro_selected == ON ]]; then
+    prepare_gyro
 fi
 
 sudo -v
@@ -128,4 +145,8 @@ fi
 if [[ $battery_selected == ON ]]; then
     verify_steam_control "Battery Charging Limit" get-max-charge-level
     printf '\nBattery Charging Limit installed. Choose a percentage in Gaming Mode power settings.\n'
+fi
+
+if [[ $gyro_selected == ON || $buttons_selected == ON ]]; then
+    install_input
 fi

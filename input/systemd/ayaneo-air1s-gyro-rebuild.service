@@ -1,0 +1,10 @@
+[Unit]
+Description=Build the AYANEO Air 1S gyro backport for the current InputPlumber version
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/ayaneo-air1s-input/gyro-enabled
+
+[Service]
+Type=oneshot
+ExecStart=/etc/ayaneo-air1s-input/rebuild-gyro
+TimeoutStartSec=25min

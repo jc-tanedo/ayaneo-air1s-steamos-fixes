@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+
+bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source "$bundle/inputplumber-version"
+stock=/usr/bin/inputplumber
+if [[ -f $bundle/gyro-enabled ]] &&
+   version=$(inputplumber_version "$stock") &&
+   gyro_revision "$version" "$bundle/inputplumber-revisions" >/dev/null; then
+    cached="$bundle/inputplumber-$version"
+    if [[ -x $cached ]] && [[ $(inputplumber_version "$cached") == "$version" ]]; then
+        exec "$cached" "$@"
+    fi
+    printf 'Air 1S gyro backport for InputPlumber %s is pending. Starting SteamOS InputPlumber.\n' "$version" >&2
+fi
+exec "$stock" "$@"

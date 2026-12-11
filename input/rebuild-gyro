@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+
+bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source "$bundle/inputplumber-version"
+[[ -f $bundle/gyro-enabled ]] || exit 0
+version=$(inputplumber_version /usr/bin/inputplumber) || exit 0
+gyro_revision "$version" "$bundle/inputplumber-revisions" >/dev/null || exit 0
+cached="$bundle/inputplumber-$version"
+if [[ -x $cached ]] && [[ $(inputplumber_version "$cached") == "$version" ]]; then
+    exit 0
+fi
+staged=$(mktemp "$bundle/.inputplumber.XXXXXXXX")
+trap 'rm -f -- "$staged"' EXIT
+"$bundle/build-inputplumber" "$version" "$staged"
+[[ $(inputplumber_version /usr/bin/inputplumber) == "$version" ]]
+mv -T -- "$staged" "$cached"
+systemctl try-restart inputplumber.service

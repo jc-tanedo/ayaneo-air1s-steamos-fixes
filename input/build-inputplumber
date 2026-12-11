@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+
+bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source "$bundle/inputplumber-version"
+version=$1
+output=$2
+revision=$(gyro_revision "$version" "$bundle/inputplumber-revisions")
+[[ $revision =~ ^[0-9a-f]{40}$ ]]
+
+if ! command -v podman >/dev/null; then
+    printf 'Podman is required to build InputPlumber %s.\n' "$version" >&2
+    exit 1
+fi
+work=$(mktemp -d /var/tmp/ayaneo-air1s-input-build.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+git init -q "$work/source"
+git -C "$work/source" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 \
+    https://github.com/ShadowBlip/InputPlumber.git "$revision"
+[[ $(git -C "$work/source" rev-parse FETCH_HEAD) == "$revision" ]]
+git -C "$work/source" -c advice.detachedHead=false checkout -q FETCH_HEAD
+git -C "$work/source" apply --check "$bundle/inputplumber-gyro.patch"
+git -C "$work/source" apply "$bundle/inputplumber-gyro.patch"
+
+podman_cmd=(podman)
+if (( EUID == 0 )); then
+    # Recovery builds use a disposable store rather than root's normal container state.
+    podman_cmd+=(--root "$work/storage" --runroot "$work/run" --storage-driver vfs)
+fi
+# Official Rust 1.95 image for x86-64 Debian Bookworm.
+image=docker.io/library/rust@sha256:6f9e63259f12e1e599296f5ecfed2bae46de4af0ee0525dd8b89c046e236d5c5
+"${podman_cmd[@]}" run --rm --pull=missing -v "$work/source:/work:rw" --workdir /work "$image" bash -euc '
+    apt-get -qq update
+    apt-get -qq -y --no-install-recommends install ca-certificates git gcc pkg-config libiio-dev libudev-dev libclang-dev
+    CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+        cargo build --release --locked --bin inputplumber -j 4
+'
+built="$work/source/target/release/inputplumber"
+[[ $(inputplumber_version "$built") == "$version" ]]
+install -m 0755 -- "$built" "$output"

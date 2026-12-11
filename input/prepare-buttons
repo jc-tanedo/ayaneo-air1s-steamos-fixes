@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Backport InputPlumber #637 against the packaged Air 1S device profile."""
+from pathlib import Path
+
+profile = "50-ayaneo_air_1s.yaml"
+bundle = Path(__file__).resolve().parent
+stock = Path("/usr/share/inputplumber/devices") / profile
+custom = Path("/etc/inputplumber/devices.d") / profile
+output = Path.cwd() / "rootfs/usr/share/inputplumber/devices" / profile
+
+old = """        - Keyboard:KeyD
+        - Keyboard:KeyLeftAlt
+        - Keyboard:KeyLeftCtrl
+        - Keyboard:KeyLeftMeta
+        - Keyboard:KeyO
+        - Keyboard:KeyVolumeDown
+        - Keyboard:KeyVolumeUp
+"""
+new = """        - Keyboard:KeyD
+        - Keyboard:KeyF15
+        - Keyboard:KeyF16
+        - Keyboard:KeyF17
+        - Keyboard:KeyF18
+        - Keyboard:KeyLeftMeta
+        - Keyboard:KeyRightCtrl
+        - Keyboard:KeyVolumeDown
+        - Keyboard:KeyVolumeUp
+"""
+
+output.unlink(missing_ok=True)
+if (bundle / "buttons-enabled").is_file() and not custom.exists():
+    shipped = stock.read_text()
+    if shipped.count(old) == 1 and "capability_map_id: aya4" in shipped:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(shipped.replace(old, new, 1))
+    elif any(key not in shipped for key in ("KeyF15", "KeyF16", "KeyF17", "KeyRightCtrl")):
+        print("Air 1S button backport skipped because the packaged device profile changed.")

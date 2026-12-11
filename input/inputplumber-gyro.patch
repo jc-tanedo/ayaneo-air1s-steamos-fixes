@@ -1,0 +1,50 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Backport the Steam Deck motion conversions from InputPlumber commit 8a47f61.
+
+diff --git a/src/input/target/steam_deck_uhid.rs b/src/input/target/steam_deck_uhid.rs
+index 0f08442..4d1a56a 100644
+--- a/src/input/target/steam_deck_uhid.rs
++++ b/src/input/target/steam_deck_uhid.rs
+@@ -291,27 +291,36 @@ impl SteamDeckUhidDevice {
+                 },
+                 Gamepad::Accelerometer => {
+                     if let InputValue::Vector3 { x, y, z } = value {
++                        let peak = [x, y, z]
++                            .into_iter()
++                            .flatten()
++                            .map(f64::abs)
++                            .fold(0.0, f64::max);
++                        // Convert m/s² to the Deck's ±2g range, keeping the vector direction.
++                        let scale = (16384.0_f64 / 9.80665).min(i16::MAX as f64 / peak);
+                         if let Some(x) = x {
+-                            self.state.accel_x = Integer::from_primitive(x as i16);
++                            self.state.accel_x = Integer::from_primitive((x * scale).round() as i16);
+                         }
+                         if let Some(y) = y {
+-                            self.state.accel_y = Integer::from_primitive(y as i16);
++                            self.state.accel_z = Integer::from_primitive((y * scale).round() as i16);
+                         }
+                         if let Some(z) = z {
+-                            self.state.accel_z = Integer::from_primitive(z as i16);
++                            self.state.accel_y = Integer::from_primitive((-z * scale).round() as i16);
+                         }
+                     }
+                 }
+                 Gamepad::Gyro => {
+                     if let InputValue::Vector3 { x, y, z } = value {
++                        // The legacy BMI source sends 12 times the angular rate in degrees/s.
++                        let scale = 32768.0 / (2000.0 * 12.0);
+                         if let Some(x) = x {
+-                            self.state.pitch = Integer::from_primitive(x as i16);
++                            self.state.pitch = Integer::from_primitive((x * scale).round() as i16);
+                         }
+                         if let Some(y) = y {
+-                            self.state.yaw = Integer::from_primitive(y as i16);
++                            self.state.roll = Integer::from_primitive((y * scale).round() as i16);
+                         }
+                         if let Some(z) = z {
+-                            self.state.roll = Integer::from_primitive(z as i16);
++                            self.state.yaw = Integer::from_primitive((-z * scale).round() as i16);
+                         }
+                     }
+                 }

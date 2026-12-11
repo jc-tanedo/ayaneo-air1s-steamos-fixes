@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the AYANEO Air 1S gyro backport after SteamOS updates
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30min
+AccuracySec=30s
+Unit=ayaneo-air1s-gyro-rebuild.service
+
+[Install]
+WantedBy=timers.target
