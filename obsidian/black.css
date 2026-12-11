@@ -1,0 +1,8 @@
+/* Air 1S compatibility for Steam client build 1796769581.
+   Paint only the decorative layer beneath the Recent Games carousel. */
+.BasicUI .Ii-H-52Dzjw- {
+  background: var(--obsidian-recents-color, #000) !important;
+}
+.BasicUI .Ii-H-52Dzjw- > .PNqI-7IfIqw- {
+  visibility: hidden !important;
+}

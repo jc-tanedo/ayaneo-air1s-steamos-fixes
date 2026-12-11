@@ -46,6 +46,8 @@ The installer verifies SHA-256 `d29703932b73a6588c131ea20d0f2d2cf76221018aa17998
 bash install.sh
 ```
 
+The checklist uses the full terminal. Wider windows show descriptions beside the options.
+
 Use <kbd>↑</kbd> / <kbd>↓</kbd> to move, <kbd>Enter</kbd> or <kbd>Space</kbd> to toggle, and <kbd>Tab</kbd> to reach **Apply selection**. <kbd>Esc</kbd> cancels.
 
 > [!IMPORTANT]
@@ -100,7 +102,7 @@ The installer remembers your lighting settings across reboots. After a SteamOS u
 
 ## Optional and experimental fixes
 
-These start unchecked on a fresh install. An existing Decky installation or Air 1S scaler plugin starts checked when detected.
+These start unchecked on a fresh install. The installer detects existing Decky and CSS Loader installations and the Air 1S scaler plugin.
 
 | Installer option | What it adds |
 | --- | --- |
@@ -108,6 +110,8 @@ These start unchecked on a fresh install. An existing Decky installation or Air 
 | **Thrustmaster Wheels** | USB racing wheel force feedback through `hid-tmff2`. |
 | **LAVD CPU Scheduler** | Uses SteamOS’s native scheduler selection to run `scx_lavd` in autopilot mode. |
 | **Decky Loader** | Adds the Decky plugin menu to Quick Access. |
+| **CSS Loader** | Adds the Decky plugin for Gaming Mode themes. Requires Decky Loader. |
+| **Obsidian OLED Theme** | Sets Home, Recent Games, Library, Settings, and Quick Access backgrounds to black. Selects both CSS Loader and Decky Loader. |
 | **NPU Scaling** · Experimental | Adds Nearest and NPU-assisted FSR 1 for 720p SDR games. Requires Decky Loader and NPU boot preparation. |
 
 <details>
@@ -140,9 +144,20 @@ Check **Optional → LAVD CPU Scheduler** and apply. The installer migrates its 
 </details>
 
 <details>
+<summary><strong>Install or remove the Obsidian OLED theme</strong></summary>
+
+Select **Optional → Obsidian OLED Theme** and apply. On a fresh install, this also installs CSS Loader 2.1.3 from the Decky Plugin Store and Obsidian v4.2 from DeckThemes. The installer verifies both downloads. Existing CSS Loader installations and Obsidian v4.2 themes can be reused.
+
+In Gaming Mode, open **Quick Access → Decky → CSS Loader → Obsidian**. Apply enables the theme and sets **Main Color** and **Recent Games Background** to **Black**. The compatibility rules were verified on Steam client build `1796769581` on the Air 1S. Game covers, focus highlights, and switch indicators retain their normal appearance. Later Steam builds may change the class names used by the theme.
+
+Uncheck **Obsidian OLED Theme** and apply to remove the installer’s rules and restore the previous color and activation choices. Removal preserves subsequent color choices, other theme edits, and an identical manually applied trial. A stock theme installed by this utility is removed if its files and settings still match the defaults after restoration. CSS Loader has its own checkbox. Unchecking it clears Obsidian and removes a utility-installed plugin on Apply. An externally installed plugin remains installed. Applying theme changes restarts Decky to reload the styles.
+
+</details>
+
+<details>
 <summary><strong>Decky Loader ownership and release channels</strong></summary>
 
-Select **Optional → Decky Loader** to add the plugin menu to Quick Access. Selecting **Experimental → NPU Scaling** checks Decky automatically. Clearing NPU Scaling keeps Decky selected. Clearing Decky also clears NPU Scaling. Review the changes and choose **Apply selection**.
+Select **Optional → Decky Loader** to add the plugin menu to Quick Access. Selecting **Experimental → NPU Scaling** checks Decky automatically. Clearing NPU Scaling keeps Decky selected. Clearing Decky also clears NPU Scaling, CSS Loader, and Obsidian. Review the changes and choose **Apply selection**.
 
 Highlight the checked **Decky Loader** row and use **← / →** to choose how Apply handles it.
 
@@ -201,7 +216,7 @@ Uninstalling a fix removes its boot services, rebuild timers, update rules and p
 
 Reboot after removing Audio to clear the running speaker route. The installer keeps your original firmware download and leaves pre-existing or untracked firmware under `/usr/lib/firmware/` in place. Removing Hostname restores the previous name if the current name is still `air1s`. Older installer versions did not save the previous name, so those installations use `steamdeck` as the fallback.
 
-After you apply an empty selection, managed fixes start unchecked on later runs. An existing external Decky installation is detected again.
+After you apply an empty selection, managed fixes start unchecked on later runs. External Decky and CSS Loader installations are detected again.
 
 </details>
 
@@ -266,6 +281,7 @@ For handheld efficiency measurements and the status of features outside the inst
 - **SteamOS integration** uses Valve's SteamOS Manager and signed packages, Python's dbus-next for the TDP and battery bridges, and systemd for boot and recovery. [SteamOS Manager extension documentation](https://github.com/OpenGamingCollective/steamos-manager#interoperability) · [Valve's update preservation notes](https://store.steampowered.com/news/app/1675200/view/4676514574283544994) · [dbus-next](https://github.com/altdesktop/python-dbus-next) · [systemd](https://systemd.io/)
 - **LAVD CPU Scheduler** uses the sched-ext project’s LAVD scheduler and the Linux kernel’s extensible scheduler class. [LAVD upstream](https://github.com/sched-ext/scx/tree/main/scheds/rust/scx_lavd) · [Linux sched_ext](https://docs.kernel.org/scheduler/sched-ext.html)
 - **Thrustmaster Wheels** uses Kimplul and contributors’ force-feedback driver, its HID and USB wheel initializers, and its Steam Deck hidraw access rules. [Pinned hid-tmff2 source](https://github.com/Kimplul/hid-tmff2/tree/de19c2c3a18e9d1d3dc4e89eae13d8413e3353d2) · [Pinned hid-tminit source](https://github.com/Kimplul/hid-tminit/tree/8c4547288a6c182ed4ff131e36f710f11a76c4a9)
+- **Obsidian OLED Theme** builds on EMERALD0874’s MIT-licensed Obsidian v4.2. DeckThemes distributes the theme and maintains CSS Loader, and the Decky Plugin Store distributes the plugin. The Air 1S rules adapt the theme to the tested Steam build. [Obsidian source revision](https://github.com/EMERALD0874/Steam-Deck-Themes/tree/8cd3e3c) · [Obsidian on DeckThemes](https://deckthemes.com/themes/view?themeId=f16cf40d-7ccc-4981-95bf-77b28e8d101e) · [CSS Loader](https://github.com/DeckThemes/SDH-CssLoader) · [Decky Plugin Store](https://plugins.deckbrew.xyz/)
 - **Decky Loader and NPU Scaling** use the SteamDeckHomebrew stable installer and plugin tools, Valve’s Gamescope, AMD FidelityFX FSR 1, and the AMD/Xilinx XDNA and XRT stack. [Decky installer](https://github.com/SteamDeckHomebrew/decky-installer) · [Scaler credits and pinned sources](experiments/npu-scaler/README.md#credits)
 - **Installer and verification** use Python curses for the checklist, pacman and GnuPG for package selection and signatures, and Linux's AMDGPU sensor to check power draw. Podman and the official Rust image provide the build environment for the InputPlumber backport. [Python curses](https://docs.python.org/3/library/curses.html) · [pacman](https://archlinux.org/pacman/) · [GnuPG](https://gnupg.org/) · [AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html) · [Podman](https://podman.io/) · [Official Rust container image](https://hub.docker.com/_/rust)
 

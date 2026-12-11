@@ -13,6 +13,8 @@ declare -A evidence=(
     [hostname]="$hostname_keep"
     [wheel]="$wheel_config/manage-modules"
     [decky]="$units/$decky_unit"
+    [cssloader]="$cssloader_receipt"
+    [obsidian]="$obsidian_state"
     [npu]="$npu_plugin/.air1s-npu-trial"
     [lavd]="$lavd_drop"
 )

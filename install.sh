@@ -57,6 +57,7 @@ source "$project/scripts/install-wheel"
 source "$project/scripts/install-lavd"
 source "$project/scripts/install-decky"
 source "$project/scripts/install-npu"
+source "$project/scripts/install-obsidian"
 
 source "$project/scripts/manage-fixes"
 
@@ -66,7 +67,7 @@ flock -n 9 || { printf 'Another Air 1S installer is open.\n' >&2; exit 1; }
 
 hostname_description="Set the system hostname to air1s"
 hostname_blocker=
-fixes=(audio tdp battery gyro buttons led hostname wheel lavd decky npu)
+fixes=(audio tdp battery gyro buttons led hostname wheel lavd decky cssloader obsidian npu)
 declare -A labels=(
     [audio]='Audio'
     [tdp]='TDP Controls'
@@ -78,9 +79,11 @@ declare -A labels=(
     [wheel]='Thrustmaster Wheels'
     [lavd]='LAVD CPU Scheduler'
     [decky]='Decky Loader'
+    [cssloader]='CSS Loader'
+    [obsidian]='Obsidian OLED Theme'
     [npu]='NPU Scaling'
 )
-declare -A groups=([hostname]=Optional [wheel]=Optional [lavd]=Optional [decky]=Optional [npu]=Experimental)
+declare -A groups=([hostname]=Optional [wheel]=Optional [lavd]=Optional [decky]=Optional [cssloader]=Optional [obsidian]=Optional [npu]=Experimental)
 declare -A installed remove refresh
 fresh=1
 [[ ! -d $history ]] || fresh=0
@@ -90,14 +93,17 @@ for fix in "${fixes[@]}"; do
           ( $fix == npu && -f $npu_drop ) ||
           ( $fix == decky && ( -f $decky_binary || -f $decky_receipt ) ) ]]; then
         installed[$fix]=ON
-        if [[ $fix != decky && $fix != npu ]]; then fresh=0; fi
+        if [[ $fix != decky && $fix != cssloader && $fix != npu ]]; then fresh=0; fi
     fi
 done
+if cssloader_present && [[ ! -f $cssloader_receipt ]]; then installed[cssloader]=EXTERNAL; fi
 decky_mode=$(decky_initial_mode)
 if decky_external; then
     installed[decky]=EXTERNAL
     decky_description='Externally installed · kept on removal'
     if ! decky_service_present || { [[ ! -x $decky_binary ]] && ! systemctl is-active --quiet "$decky_unit"; }; then
+        cssloader_blocker='Repair your external Decky Loader installation before using CSS Loader.'
+        obsidian_blocker=$cssloader_blocker
         npu_blocker='Repair your external Decky Loader installation before using NPU Scaling.'
     fi
 fi
@@ -107,7 +113,10 @@ for fix in "${fixes[@]}"; do
     if (( fresh )) && [[ ${groups[$fix]:-Recommended} == Recommended ]]; then state=ON; fi
     printf -v "${fix}_selected" '%s' "$state"
 done
-[[ $npu_selected != ON ]] || decky_selected=ON
+# An orphaned external plugin alone should not request a new loader.
+if [[ ${installed[cssloader]} == EXTERNAL && ${installed[decky]} == OFF ]]; then cssloader_selected=OFF; fi
+[[ $obsidian_selected != ON ]] || cssloader_selected=ON
+if [[ $cssloader_selected == ON || $npu_selected == ON ]]; then decky_selected=ON; fi
 menu_message=''
 while true; do
     menu_args=(--message "$menu_message")
@@ -145,6 +154,12 @@ while true; do
     done <<< "$selected"
     if [[ $npu_selected == ON && $decky_selected != ON ]]; then
         menu_message='NPU Scaling requires Decky Loader. Select both to apply.'
+    fi
+    if [[ $obsidian_selected == ON && $cssloader_selected != ON ]]; then
+        menu_message='Obsidian requires CSS Loader. Select both to apply.'
+    fi
+    if [[ $cssloader_selected == ON && $decky_selected != ON ]]; then
+        menu_message='CSS Loader requires Decky Loader. Select both to apply.'
     fi
     if [[ $decky_selected == ON && $decky_mode != external && -n $decky_blocker ]]; then
         menu_message=$decky_blocker
@@ -204,6 +219,8 @@ if [[ ${refresh[wheel]} == ON ]]; then
 fi
 
 if [[ ${refresh[decky]} == ON ]]; then prepare_decky; fi
+if [[ ${refresh[cssloader]} == ON ]]; then prepare_cssloader; fi
+if [[ ${refresh[obsidian]} == ON ]]; then prepare_obsidian; fi
 if [[ ${refresh[npu]} == ON ]]; then
     sudo -v
     check_npu_driver
@@ -267,15 +284,27 @@ if [[ $release_decky == ON ]]; then
     printf 'Decky Loader is now externally managed.\n'
 fi
 if [[ ${refresh[decky]} == ON ]]; then install_decky; fi
+if [[ ${refresh[cssloader]} == ON && ! -f $cssloader_receipt ]]; then
+    install_cssloader
+    theme_reload=yes
+fi
+if [[ ${refresh[obsidian]} == ON ]]; then install_obsidian; fi
 if [[ ${refresh[npu]} == ON ]]; then install_npu; fi
 
 # Complete new installations before removing any deselected fixes.
-for fix in audio tdp battery led hostname wheel lavd npu decky; do
+for fix in audio tdp battery led hostname wheel lavd npu obsidian cssloader decky; do
     if [[ ${remove[$fix]} == ON ]]; then
         "remove_$fix"
         printf 'Removed %s.\n' "${labels[$fix]}"
     fi
 done
+if [[ $theme_reload == yes && ${remove[decky]} != ON ]] && decky_service_present; then
+    if [[ $obsidian_selected == ON || $cssloader_selected == ON ]]; then
+        sudo -n systemctl restart "$decky_unit"
+    else
+        sudo -n systemctl try-restart "$decky_unit"
+    fi
+fi
 if [[ ${remove[gyro]} == ON || ${remove[buttons]} == ON ]]; then
     remove_input
 fi

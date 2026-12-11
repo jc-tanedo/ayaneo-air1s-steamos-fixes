@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-2.0-only
+cssloader_description='Styles Gaming Mode · requires Decky Loader'
+obsidian_description='Black OLED backgrounds · requires CSS Loader'
+cssloader_blocker=
+obsidian_blocker=
+theme_reload=no
+cssloader_hash=99beaf1374af82408e6d056e0b0147e5fca544e1035fa7ab88419231697bc231
+cssloader_dir="$HOME/homebrew/plugins/SDH-CssLoader"
+theme_dir="$HOME/homebrew/themes/Obsidian"
+obsidian_state="$HOME/.local/state/ayaneo-air1s/obsidian.json"
+
+# Decky accepts plugins in differently named directories. Prefer a usable copy.
+for manifest in "$HOME"/homebrew/plugins/*/plugin.json; do
+    if [[ -f $manifest ]] && jq -e '.name == "CSS Loader"' "$manifest" >/dev/null; then
+        cssloader_dir=${manifest%/*}
+        break
+    fi
+done
+cssloader_receipt="$cssloader_dir/.ayaneo-air1s-cssloader"
+
+cssloader_present() {
+    [[ -f $cssloader_dir/main.py && -s $cssloader_dir/dist/index.js &&
+       -f $cssloader_dir/plugin.json ]] &&
+        jq -e '.name == "CSS Loader"' "$cssloader_dir/plugin.json" >/dev/null
+}
+
+if [[ -e $cssloader_dir ]] && ! cssloader_present; then
+    cssloader_blocker='Repair the incomplete CSS Loader plugin in Decky first.'
+    obsidian_blocker=$cssloader_blocker
+fi
+
+fetch_theme_package() {
+    local url=$1 hash=$2 dest=$3
+    curl --fail --location --silent --show-error --retry 2 --output "$dest" "$url"
+    printf '%s  %s\n' "$hash" "$dest" | sha256sum --check --status
+}
+
+prepare_cssloader() {
+    cssloader_present && return 0
+    fetch_theme_package "https://cdn.tzatzikiweeb.moe/file/steam-deck-homebrew/versions/$cssloader_hash.zip" "$cssloader_hash" "$work/cssloader.zip"
+}
+
+install_cssloader() (
+    cssloader_present && return 0
+    [[ ! -e $cssloader_dir && ! -L $cssloader_dir ]]
+    sudo -n install -d -m 0755 -- "${cssloader_dir%/*}"
+    local stage
+    stage=$(sudo -n mktemp -d -- "${cssloader_dir%/*}/.air1s-css.XXXXXXXX")
+    trap 'sudo -n rm -rf -- "$stage"' EXIT
+    sudo -n install -m 0600 -- "$work/cssloader.zip" "$stage/package.zip"
+    printf '%s  %s\n' "$cssloader_hash" "$stage/package.zip" | sudo -n sha256sum --check --status
+    sudo -n bsdtar --no-same-owner -xf "$stage/package.zip" -C "$stage"
+    sudo -n touch "$stage/SDH-CssLoader/.ayaneo-air1s-cssloader"
+    sudo -n mv -T -- "$stage/SDH-CssLoader" "$cssloader_dir"
+    cssloader_present
+)
+
+remove_cssloader() {
+    [[ -f $cssloader_receipt ]] || return 0
+    sudo -n rm -rf -- "$cssloader_dir"
+    theme_reload=yes
+}
+
+prepare_obsidian() {
+    if [[ -d $theme_dir ]]; then
+        python3 "$project/obsidian/manage.py" check "$theme_dir" "$obsidian_state"
+        return
+    fi
+    fetch_theme_package 'https://api.deckthemes.com/blobs/6f1e9724-87d7-42e7-b82c-5b4aef9e108a' \
+        f0965d261216d5c765e3366d6880c0d236087c84d9cbce52d17b2597472be947 "$work/obsidian.zip"
+    bsdtar -xf "$work/obsidian.zip" -C "$work"
+}
+
+install_obsidian() {
+    cssloader_present || { echo 'CSS Loader is required for Obsidian.' >&2; return 1; }
+    python3 "$project/obsidian/manage.py" install "$theme_dir" "$obsidian_state" "$work/Obsidian"
+    theme_reload=yes
+}
+
+remove_obsidian() {
+    python3 "$project/obsidian/manage.py" remove "$theme_dir" "$obsidian_state"
+    theme_reload=yes
+}

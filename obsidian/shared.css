@@ -1,0 +1,30 @@
+/* Air 1S compatibility for Steam client build 1796769581. */
+.BasicUI .Atj4xeM5i3U-._0ndGx7c-LXc-, /* Opaque Gaming Mode background */
+.BasicUI .tnXUD5b4-eI-,                 /* Home content below Recent Games */
+.BasicUI .g6lu19dQygE-,                 /* Library */
+.BasicUI .OrbQbwXDhqM-, .BasicUI .bJnp2JbJE5I-, /* Settings sidebars */
+.BasicUI .DzZHob0k3yg-, .BasicUI .wX5zd8908TY-, /* Settings content */
+.BasicUI .cTzdmBsj0u8-,                 /* Steam menu */
+.BasicUI .QC-urYkMmYw- {                /* Quick Access */
+  background: var(--obsidian-main-color, #000) !important;
+}
+
+/* Air 1S Library, Settings and Quick Access surfaces (Steam build 1796769581). */
+.BasicUI .g6lu19dQygE- .pkvzFzigwfA-.dm2610l2nmE-,
+.BasicUI .g6lu19dQygE- .wtOWS2NgsTY-:not(:hover):not(:focus-visible):not(.gpfocus),
+.BasicUI .zzZHPq5ySQ8-:has(.XmRaTX9nRio-),
+.BasicUI .XmRaTX9nRio- {
+  background-color: var(--obsidian-main-color, #000) !important;
+}
+.BasicUI .zzZHPq5ySQ8-:has(.XmRaTX9nRio-) {
+  background-image: none !important;
+}
+.BasicUI .QC-urYkMmYw- .ldDpFgRYF7Q- {
+  background: var(--obsidian-main-color, #000) !important;
+  box-shadow: none !important;
+}
+
+/* Idle Settings rows. Steam draws hover, keyboard focus and switch state. */
+.BasicUI .XmRaTX9nRio- .kwxrGJQL5-4-.-ELZx7BKnW4-:not(:hover):not(:focus-within):not(.gpfocuswithin):not(.gpfocus) {
+  background-color: var(--obsidian-main-color, #000) !important;
+}

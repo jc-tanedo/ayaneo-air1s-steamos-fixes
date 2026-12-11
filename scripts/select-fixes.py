@@ -35,6 +35,30 @@ class Fix:
         return "Install" if self.selected else "Available"
 
 
+# Prerequisites are also checked by the shell installer before Apply.
+REQUIRES = {"npu": ("decky",), "cssloader": ("decky",), "obsidian": ("cssloader",)}
+
+
+def toggle(row, by_key):
+    row.selected = not row.selected
+    changed = []
+    pending = [row.key]
+    while pending:
+        key = pending.pop()
+        related = (REQUIRES.get(key, ()) if row.selected else
+                   [name for name, deps in REQUIRES.items() if key in deps])
+        for name in related:
+            other = by_key.get(name)
+            if other and other.selected != row.selected:
+                other.selected = row.selected
+                changed.append(other.name)
+                pending.append(name)
+    if not changed:
+        return ""
+    verb = "Selected dependencies" if row.selected else "Cleared dependent options"
+    return f"{verb} · {', '.join(changed)}"
+
+
 def palette():
     if not curses.has_colors():
         return [curses.A_BOLD] * 4
@@ -62,12 +86,10 @@ def select(screen, rows, message):
     focus = offset = 0
     while True:
         height, width = screen.getmaxyx()
-        margin = 4 if width >= 64 else 1
-        left = max(margin, (width - 84) // 2)
-        span = width - left * 2
-        roomy = height >= 20
-        top = max(1, (height - 32) // 2) if roomy else 0
-        footer = min(height - 2, top + 31) if roomy else height - 1
+        left = 2 if width >= 64 else 1
+        span = width - 2 * left
+        top = 0
+        footer = height - 1
         screen.erase()
 
         def draw(y, x, label, style=0):
@@ -83,33 +105,36 @@ def select(screen, rows, message):
             draw(top, span - 13, "SteamOS fixes", curses.A_DIM)
             draw(top + 1, 0, "─" * span, accent)
             # Reserve the actions first. The list and its padding scroll together.
-            actions_y = footer - 2
-            summary_y = actions_y - (2 if roomy else 1)
+            actions_y = footer - (2 if height >= 34 else 1)
+            summary_y = actions_y - (2 if height >= 34 else 1)
             detail_y = summary_y - 1
-            list_end = detail_y - (1 if roomy else 0)
-            start = top + (3 if roomy else 2)
+            list_end = detail_y - int(height >= 34)
+            start = top + (3 if height >= 34 else 2)
             notice = textwrap.wrap(message, span)
             notice = notice[:max(0, list_end - start - 3)]
             for i, line in enumerate(notice):
                 draw(start + i, 0, line, caution)
             if notice:
-                start += len(notice) + int(roomy)
+                start += len(notice)
             visible = list_end - start
 
             lines = []
             positions = []
             scroll_starts = []
-            spaced_rows = roomy and visible >= 8
+            groups = sum(i == 0 or row.group != rows[i - 1].group
+                         for i, row in enumerate(rows))
+            base = len(rows) + groups
+            group_gaps = visible >= base + groups - 1
+            spaced_rows = visible >= base + len(rows) - 1
+            heading_gaps = visible >= base + len(rows) - 1 + groups
             for index, row in enumerate(rows):
                 new_group = index == 0 or row.group != rows[index - 1].group
-                if index and (spaced_rows or new_group):
+                if index and (spaced_rows or (group_gaps and new_group)):
                     lines.append(None)
                 scroll_starts.append(len(lines))
                 if new_group:
-                    if index and visible >= 20:
-                        lines.append(None)
                     lines.append(row.group)
-                    if visible >= 20:
+                    if heading_gaps:
                         lines.append(None)
                 positions.append(len(lines))
                 lines.append(index)
@@ -131,6 +156,8 @@ def select(screen, rows, message):
                 draw(y, inset, "▸" if focus == item else " ", style | accent)
                 draw(y, inset + 2, "☑" if row.selected else "☐", style | (positive if row.selected else 0))
                 draw(y, inset + 5, row.name, style | curses.A_BOLD)
+                if span >= 85:
+                    draw(y, 31, row.description[:span - 45], style | curses.A_DIM)
                 status_color = {"Remove": caution, "Install": positive, "Installed": accent}
                 if span >= 39:
                     draw(y, span - 11, row.action, style | status_color.get(row.action, 0))
@@ -207,15 +234,7 @@ def select(screen, rows, message):
                     row.selected = False
             else:
                 row = rows[focus]
-                row.selected = not row.selected
-                if row.key == "npu" and row.selected and not by_key["decky"].selected:
-                    by_key["decky"].selected = True
-                    message = "Selected Decky Loader for NPU Scaling."
-                elif row.key == "decky" and not row.selected and by_key["npu"].selected:
-                    by_key["npu"].selected = False
-                    message = "Cleared NPU Scaling because it requires Decky Loader."
-                else:
-                    message = ""
+                message = toggle(row, by_key)
 
 
 def main():
