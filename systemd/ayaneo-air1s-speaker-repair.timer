@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the AYANEO Air 1S speaker driver after SteamOS starts
+
+[Timer]
+OnBootSec=20s
+OnUnitInactiveSec=10min
+AccuracySec=10s
+Unit=ayaneo-air1s-speaker-repair.service
+
+[Install]
+WantedBy=timers.target

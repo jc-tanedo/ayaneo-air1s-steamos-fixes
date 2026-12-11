@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+
+bundle=/etc/ayaneo-air1s-audio
+device=/sys/bus/i2c/devices/i2c-AWDZ8830:00
+pin='0x1a 0x90170110'
+
+if [[ $(cat /sys/class/dmi/id/sys_vendor) != AYANEO ||
+      $(cat /sys/class/dmi/id/product_name) != 'AIR 1S' ]]; then
+    exit 0
+fi
+
+route_speakers() {
+    local attempt codec
+    for attempt in {1..30}; do
+        for codec in /sys/class/sound/hwC*D*; do
+            if [[ ! -r $codec/vendor_id ||
+                  $(cat "$codec/vendor_id") != 0x10ec0269 ||
+                  $(cat "$codec/subsystem_id") != 0x1f660103 ]]; then
+                continue
+            fi
+            if grep -Fxq "$pin" "$codec"/{init_pin_configs,driver_pin_configs,user_pin_configs}; then
+                return 0
+            fi
+            printf '%s\n' "$pin" > "$codec/user_pin_configs"
+            printf '1\n' > "$codec/reconfig"
+            printf 'Restored the Air 1S Realtek speaker pin.\n'
+            return 0
+        done
+        sleep 0.25
+    done
+    printf 'The Air 1S Realtek codec did not appear.\n' >&2
+    return 1
+}
+
+repair_amplifier() {
+    if [[ ! -r $device/modalias ]]; then
+        printf 'The Awinic amplifier did not appear in sysfs.\n' >&2
+        return 1
+    fi
+
+    local alias kernel cache target firmware need_module=0 need_firmware=0 restore_readonly=0
+    alias=$(cat "$device/modalias")
+    kernel=$(uname -r)
+    cache="/home/.steamos/ayaneo-air1s-audio/$kernel"
+    target="/usr/lib/modules/$kernel/updates/snd-soc-aw87xxx.ko"
+    firmware=/usr/lib/firmware/aw87xxx_acf_air1s.bin
+
+    if [[ ! -L $device/driver ]] && ! modprobe --resolve-alias "$alias" >/dev/null 2>&1; then
+        need_module=1
+    fi
+    if [[ ! -r $firmware && ! -r $firmware.zst && ! -r $firmware.xz ]]; then
+        need_firmware=1
+    fi
+
+    if (( need_module )); then
+        install -d -m 0755 -- "$cache"
+        if [[ ! -r $cache/snd-soc-aw87xxx.ko ]]; then
+            printf 'Building the Air 1S amplifier driver for %s.\n' "$kernel"
+            "$bundle/build-module" "$cache/snd-soc-aw87xxx.ko"
+        fi
+        local module_version
+        module_version=$(modinfo -F vermagic "$cache/snd-soc-aw87xxx.ko")
+        [[ ${module_version%% *} == "$kernel" ]]
+    fi
+
+    if (( need_module || need_firmware )); then
+        if steamos-readonly status >/dev/null; then
+            restore_readonly=1
+            trap 'steamos-readonly enable' EXIT
+            trap 'exit 143' TERM
+            trap 'exit 130' INT
+            steamos-readonly disable
+        fi
+        if (( need_firmware )); then
+            install -m 0644 -- "$bundle/aw87xxx_acf_air1s.bin" "$firmware"
+        fi
+        if (( need_module )); then
+            install -D -m 0644 -- "$cache/snd-soc-aw87xxx.ko" "$target"
+            depmod -a "$kernel"
+        fi
+        if (( restore_readonly )); then
+            steamos-readonly enable
+            trap - EXIT TERM INT
+        fi
+    fi
+
+    if [[ ! -L $device/driver ]]; then
+        modprobe -b "$alias"
+        [[ -L $device/driver ]]
+        printf 'Loaded the Air 1S speaker amplifier on %s.\n' "$kernel"
+    fi
+}
+
+case "${1:-}" in
+    route) route_speakers ;;
+    repair) repair_amplifier ;;
+    *) printf 'Usage: %s route|repair\n' "${0##*/}" >&2; exit 2 ;;
+esac

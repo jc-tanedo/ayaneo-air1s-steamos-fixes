@@ -1,0 +1,6 @@
+# Locally extracted vendor firmware, driver downloads, and compiled modules.
+*.bin
+*.zip
+*.tar.gz
+*.ko
+*.ko.*

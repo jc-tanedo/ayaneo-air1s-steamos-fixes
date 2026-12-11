@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore the AYANEO Air 1S speaker amplifier on the current SteamOS kernel
+After=home.mount
+RequiresMountsFor=/home/.steamos
+
+[Service]
+Type=oneshot
+ExecStart=/etc/ayaneo-air1s-audio/restore-audio repair
+Nice=10
+TimeoutStartSec=12min

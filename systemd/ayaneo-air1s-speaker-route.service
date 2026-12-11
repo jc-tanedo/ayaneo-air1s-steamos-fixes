@@ -1,0 +1,12 @@
+[Unit]
+Description=Configure AYANEO Air 1S internal speaker routing
+After=systemd-udev-trigger.service
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/etc/ayaneo-air1s-audio/restore-audio route
+TimeoutStartSec=12s
+
+[Install]
+WantedBy=multi-user.target
