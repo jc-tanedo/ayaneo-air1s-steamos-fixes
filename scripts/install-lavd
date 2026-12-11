@@ -1,58 +1,81 @@
 # SPDX-License-Identifier: GPL-2.0-only
 lavd_service=ayaneo-air1s-lavd.service
 lavd_keep=67-ayaneo-air1s-lavd.conf
+lavd_drop="$units/scx.service.d/$lavd_keep"
 lavd_state=/sys/kernel/sched_ext/state
-lavd_description='Schedule CPU tasks with LAVD in autopilot mode'
+lavd_description='Use SteamOS’s native LAVD scheduler in autopilot mode'
 lavd_blocker=
 
-lavd_other_manager() {
-    local manager state
-    for manager in scx.service scx_loader.service; do
-        if systemctl is-active --quiet "$manager"; then return 0; fi
-        state=$(systemctl is-enabled "$manager" 2>/dev/null) || :
-        if [[ $state == enabled || $state == enabled-runtime ]]; then return 0; fi
-    done
-    return 1
+lavd_unit_managed_elsewhere() {
+    local state
+    systemctl is-active --quiet "$1" && return 0
+    state=$(systemctl is-enabled "$1" 2>/dev/null) || :
+    [[ $state == enabled || $state == enabled-runtime ]]
 }
 
-if [[ ! -x /usr/bin/scx_lavd || ! -r $lavd_state ]]; then
-    lavd_blocker='This SteamOS image needs scx_lavd and kernel sched_ext support. Uncheck LAVD CPU Scheduler to continue.'
-elif lavd_other_manager || { [[ $(cat "$lavd_state") != disabled ]] &&
-                             ! systemctl is-active --quiet "$lavd_service"; }; then
-    lavd_blocker='Another service or process manages the CPU scheduler. Uncheck LAVD CPU Scheduler to keep that setup.'
+if [[ ! -x /usr/bin/scx_lavd || ! -r $lavd_state ]] ||
+   ! steamosctl get-available-cpu-schedulers 2>/dev/null | grep -qx -- '- lavd'; then
+    lavd_blocker='This SteamOS image needs native LAVD scheduler support.'
+elif lavd_unit_managed_elsewhere scx_loader.service ||
+     { [[ ! -f $lavd_drop ]] && lavd_unit_managed_elsewhere scx.service; } ||
+     { [[ $(cat "$lavd_state") != disabled ]] && ! systemctl is-active --quiet "$lavd_service" &&
+       ! { [[ -f $lavd_drop ]] && systemctl is-active --quiet scx.service; }; }; then
+    lavd_blocker='Another service or process manages CPU scheduling.'
 fi
 
 lavd_attached() {
-    local attempt ops
+    local attempt pid
     for attempt in {1..50}; do
-        systemctl is-active --quiet "$lavd_service" || return 1
-        ops=$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null) || ops=
-        if [[ $ops == lavd* && $(cat "$lavd_state") == enabled ]]; then return 0; fi
-        sleep 0.2
+        if [[ $(cat /sys/kernel/sched_ext/root/ops 2>/dev/null) == lavd* ]] &&
+           systemctl is-active --quiet scx.service; then
+            pid=$(systemctl show scx.service -p MainPID --value)
+            if [[ $(ps -o args= -p "$pid") == *scx_lavd\ --autopilot ]]; then return 0; fi
+        fi
+        sleep 0.1
     done
     return 1
 }
 
 remove_lavd() {
+    if [[ -f $lavd_drop ]]; then
+        steamosctl set-cpu-scheduler none
+        sudo -n systemctl disable --now scx.service
+        sudo -n rm -f -- "$lavd_drop"
+        sudo -n systemctl daemon-reload
+    fi
     remove_unit "$lavd_service"
     sudo -n rm -f -- "$keep_dir/$lavd_keep"
 }
 
 install_lavd() {
-    local start=start
-    if ! cmp -s "$project/systemd/$lavd_service" "$units/$lavd_service"; then
-        sudo -n install -m 0644 -- "$project/systemd/$lavd_service" "$units/"
-        start=restart
+    local legacy_active=0 legacy_enabled=0 owned=0
+    if [[ -f $lavd_drop ]]; then owned=1; fi
+    if [[ -f $units/$lavd_service ]]; then
+        if systemctl is-active --quiet "$lavd_service"; then legacy_active=1; fi
+        if systemctl is-enabled --quiet "$lavd_service"; then legacy_enabled=1; fi
     fi
-    sudo -n install -m 0644 -- "$project/config/$lavd_keep" "$keep_dir/"
+    sudo -n install -D -m 0644 -- "$project/systemd/$lavd_keep" "$lavd_drop"
     sudo -n systemctl daemon-reload
-    if sudo -n systemctl "$start" "$lavd_service" && lavd_attached &&
-       sudo -n systemctl enable "$lavd_service"; then
-        printf 'LAVD is active in autopilot mode and enabled at boot.\n'
-    else
-        printf 'LAVD did not activate or enable. Check journalctl -b -u %s.\n' "$lavd_service" >&2
-        remove_lavd
+    if [[ -f $units/$lavd_service ]]; then sudo -n systemctl disable --now "$lavd_service"; fi
+    # The native setter changes runtime state. The daemon reads enablement at boot.
+    if steamosctl set-cpu-scheduler lavd &&
+       sudo -n systemctl start scx.service && lavd_attached &&
+       [[ $(steamosctl get-cpu-scheduler) == 'CPU Scheduler: lavd' ]] &&
+       sudo -n systemctl enable scx.service; then
+        sudo -n install -m 0644 -- "$project/config/$lavd_keep" "$keep_dir/$lavd_keep"
+        sudo -n rm -f -- "$units/$lavd_service"
         sudo -n systemctl daemon-reload
-        return 1
+        echo 'SteamOS and the kernel report LAVD. Autopilot is enabled at boot.'
+        return
     fi
+    if (( ! owned )); then
+        steamosctl set-cpu-scheduler none || :
+        sudo -n systemctl disable --now scx.service
+        sudo -n rm -f -- "$lavd_drop"
+        sudo -n systemctl daemon-reload
+        if (( legacy_enabled )); then sudo -n systemctl enable "$lavd_service"; fi
+        if (( legacy_active )); then sudo -n systemctl start "$lavd_service"; fi
+    fi
+    echo 'Native LAVD activation failed. Check journalctl -b -u scx.service.' >&2
+    return 1
 }

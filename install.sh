@@ -86,7 +86,8 @@ fresh=1
 [[ ! -d $history ]] || fresh=0
 for fix in "${fixes[@]}"; do
     installed[$fix]=OFF
-    if [[ -f ${evidence[$fix]} || ( $fix == npu && -f $npu_drop ) ||
+    if [[ -f ${evidence[$fix]} || ( $fix == lavd && -f $units/$lavd_service ) ||
+          ( $fix == npu && -f $npu_drop ) ||
           ( $fix == decky && ( -f $decky_binary || -f $decky_receipt ) ) ]]; then
         installed[$fix]=ON
         if [[ $fix != decky && $fix != npu ]]; then fresh=0; fi

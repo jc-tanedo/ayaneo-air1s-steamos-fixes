@@ -14,7 +14,7 @@ declare -A evidence=(
     [wheel]="$wheel_config/manage-modules"
     [decky]="$units/$decky_unit"
     [npu]="$npu_plugin/.air1s-npu-trial"
-    [lavd]="$units/$lavd_service"
+    [lavd]="$lavd_drop"
 )
 
 # Stop timers before their workers, including ones currently rebuilding.

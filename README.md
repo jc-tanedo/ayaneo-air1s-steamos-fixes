@@ -14,7 +14,7 @@
 | **Decky Loader** | Optional plugin menu in Gaming Mode’s Quick Access panel. |
 | **NPU Scaling** | Experimental NPU Nearest and NPU-assisted FSR 1 for 720p SDR games on the 7840U. Requires Decky Loader. |
 
-Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8.
+Tested on the AYANEO Air 1S 7840U with SteamOS 3.9.8. See the [SteamOS feature gap report](docs/steamos-feature-gaps.md) for the native LAVD verification and display-off download findings.
 
 ## Install
 
@@ -154,9 +154,7 @@ After a SteamOS update, the rebuild timer restores the modules for the running k
 <details>
 <summary><strong>Use the LAVD CPU scheduler</strong></summary>
 
-Check **Optional → LAVD CPU Scheduler** and apply. The installer starts the packaged `scx_lavd --autopilot`, verifies that the kernel attached LAVD, and enables it at boot. Autopilot adjusts scheduling to the system load. Compare frame times and battery draw in the games you play before deciding to keep it.
-
-Run `cat /sys/kernel/sched_ext/root/ops` to see the active scheduler name. To return to the stock scheduler, uncheck the option and apply. This takes effect immediately. If another service or a manual trial already manages scheduling, the installer leaves it in control.
+Check **Optional → LAVD CPU Scheduler** and apply. The installer migrates its earlier standalone service to SteamOS Manager’s native scheduler selector, enables the packaged `scx.service` at boot and supplies `--autopilot` in a service drop-in. An independently managed scheduler is preserved. Check the selection with `steamosctl get-cpu-scheduler` and the attached scheduler with `cat /sys/kernel/sched_ext/root/ops`. Unchecking LAVD removes the managed override and returns to stock scheduling.
 
 </details>
 
@@ -181,8 +179,8 @@ Select **Hostname** in the installer to set the system name to `air1s` and prese
 | Joystick Lights | Installs the LED module, saved color and brightness, and rebuild tools under `/etc/ayaneo-air1s-led/`. Registers a Steam-compatible, three-channel LED device and starts a kernel rebuild timer. |
 | Hostname | Updates `/etc/hostname` through systemd's `hostnamectl`. |
 | Thrustmaster Wheels | Keeps pinned source and a per-kernel build cache in `/etc/ayaneo-air1s-wheel/`. Installs three modules in the kernel’s `updates/ayaneo-air1s-wheel/` directory, a wheel-specific hidraw access rule, module-loading rules, and a rebuild timer. The worker temporarily unlocks the OS image when needed and restores its read-only setting. |
-| LAVD CPU Scheduler | Installs `ayaneo-air1s-lavd.service` and preserves its boot configuration across updates. Uses the packaged scheduler binary and leaves the distribution’s `scx.service` and `/etc/default/scx` alone. |
-| All fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
+| LAVD CPU Scheduler | Uses SteamOS Manager and an autopilot drop-in for the distribution’s `scx.service`. Preserves the drop-in and boot enablement across OS updates. |
+| System-level fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
 
 View the current TDP range, TDP limit, and battery charge limit. A charge limit of `-1` means unrestricted charging.
 
