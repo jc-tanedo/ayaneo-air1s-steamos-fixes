@@ -17,6 +17,7 @@ declare -A evidence=(
     [obsidian]="$obsidian_state"
     [npu]="$npu_plugin/.air1s-npu-trial"
     [lavd]="$lavd_drop"
+    [health]="$health_unit_path"
 )
 
 # Stop timers before their workers, including ones currently rebuilding.

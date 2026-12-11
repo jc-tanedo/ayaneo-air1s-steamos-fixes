@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Local, session-scoped battery and suspend recorder for the Air 1S."""
+import argparse
+import asyncio
+from contextlib import closing
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import socket
+import sqlite3
+import statistics
+import subprocess
+import time
+import uuid
+
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "ayaneo-air1s-health"
+DB = STATE / "history.sqlite3"
+SYS = Path("/sys")
+INTERVAL = 300
+DAY = 86400
+
+
+def read(path):
+    try:
+        return path.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def number(path):
+    try:
+        return int(read(path))
+    except (ValueError, TypeError):
+        return None
+
+
+def snapshot(kind):
+    supply = SYS / "class/power_supply"
+    battery = supply / "BAT0"
+    online = [number(p) for p in supply.glob("*/online") if p.parent != battery]
+    stats = SYS / "power/suspend_stats"
+    data = {key: number(battery / key) for key in (
+        "capacity", "energy_now", "energy_full", "energy_full_design", "power_now", "cycle_count")}
+    data.update(status=read(battery / "status"), charge_mode=read(battery / "charge_behaviour"),
+                ac=1 if 1 in online else 0 if online and all(v == 0 for v in online) else None,
+                sleep_ok=number(stats / "success"), sleep_fail=number(stats / "fail"),
+                mem_sleep=read(SYS / "power/mem_sleep"))
+    for device in (SYS / "class/hwmon").glob("hwmon*"):
+        name = read(device / "name")
+        if name in ("k10temp", "amdgpu"):
+            data[name + "_mC"] = number(device / "temp1_input")
+        elif name == "ayaneo_ec":
+            data["fan_rpm"] = number(device / "fan1_input")
+    data["display"] = {p.name: read(p / "dpms") for p in (SYS / "class/drm").glob("card*-eDP-*")}
+    data["wifi"] = {p.name: read(p / "operstate") for p in (SYS / "class/net").glob("*")
+                    if (p / "wireless").is_dir() or (p / "phy80211").exists()}
+    if kind == "start":
+        data.update(kernel=platform.release(), image=platform.freedesktop_os_release().get("BUILD_ID"),
+                    scheduler=read(SYS / "kernel/sched_ext/root/ops"))
+    if kind in ("sleep", "wake", "recovery"):
+        data["sound_cards"] = len(list((SYS / "class/sound").glob("card[0-9]*")))
+        data["input_events"] = len(list((SYS / "class/input").glob("event*")))
+    if kind in ("sleep", "wake"):
+        counters = {}
+        for p in (SYS / "class/wakeup").glob("wakeup*"):
+            count = number(p / "wakeup_count")
+            if count is not None:
+                counters[f"{p.name}/{read(p / 'name') or '?'}"] = count
+        data["wake_counts"] = counters
+    if kind == "wake":
+        irq = number(SYS / "power/pm_wakeup_irq")
+        data.update(irq=irq, irq_action=read(SYS / f"kernel/irq/{irq}/actions") if irq is not None else None,
+                    hw_sleep_us=number(stats / "last_hw_sleep"), last_failed_step=read(stats / "last_failed_step"))
+    return data
+
+
+def sleep_request(boot, when):
+    # Only extract power-event labels and the executable named by logind.
+    cmd = ["journalctl", "-b", boot.replace("-", ""), "-u", "systemd-logind", "--since", f"@{int(when)-5}",
+           "--until", f"@{int(when)+1}", "-n", "30", "-o", "cat", "--no-pager"]
+    try:
+        lines = subprocess.run(cmd, capture_output=True, text=True, timeout=0.5, check=True).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        lines = []
+    result = {}
+    for line in lines:
+        m = re.search(r"(?:suspend|sleep|hibernate|hybrid-sleep|suspend-then-hibernate) requested from client PID \d+ \('([^']{1,64})'\)", line, re.I)
+        if m:
+            result["requester"] = m[1]
+        for label in ("Power key pressed", "Suspend key pressed", "Lid closed", "System idle"):
+            if label.lower() in line.lower():
+                result["nearby_event"] = label
+    # Steam logs local wall time to the nearest second. Read a bounded tail
+    # and retain only a corroborating command label, never unrelated log text.
+    try:
+        with (Path.home() / ".local/share/Steam/logs/systemmanager.txt").open("rb") as log:
+            log.seek(max(0, log.seek(0, os.SEEK_END) - 65536))
+            for line in log.read().splitlines():
+                match = re.fullmatch(rb"\[([0-9 :-]{19})\] Issuing Suspend Command", line)
+                if match:
+                    logged = datetime.fromisoformat(match[1].decode()).timestamp()
+                    if abs(logged - when) <= 2:
+                        result["steam_command"] = True
+    except (OSError, ValueError):
+        pass
+    return result
+
+
+def complete_request(db, row):
+    if row:
+        row_id, boot, wall, data = row
+        previous = json.loads(data)
+        updated = previous | sleep_request(boot, wall)
+        if updated != previous:
+            with db:
+                db.execute("UPDATE events SET data=? WHERE id=?", (json.dumps(updated), row_id))
+
+
+def record(db, boot, kind, pair=None):
+    wall = time.time()
+    bt = time.clock_gettime(time.CLOCK_BOOTTIME)
+    mono = time.monotonic()
+    data = snapshot(kind)
+    if kind == "sleep":
+        data.update(sleep_request(boot, wall))
+    with db:
+        db.execute("INSERT INTO events(wall,boot,bt,mono,kind,pair,data) VALUES(?,?,?,?,?,?,?)",
+                   (wall, boot, bt, mono, kind, pair, json.dumps(data, separators=(",", ":"))))
+        if kind in ("sample", "start"):
+            db.execute("DELETE FROM events WHERE wall < ?", (wall - 30 * DAY,))
+            db.execute("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET 12000)")
+
+
+async def monitor(db):
+    from dbus_next import BusType
+    from dbus_next.aio import MessageBus
+    bus = await MessageBus(bus_type=BusType.SYSTEM, negotiate_unix_fd=True).connect()
+    name, path = "org.freedesktop.login1", "/org/freedesktop/login1"
+    obj = bus.get_proxy_object(name, path, await bus.introspect(name, path))
+    manager = obj.get_interface(name + ".Manager")
+    queue = asyncio.Queue()
+    manager.on_prepare_for_sleep(queue.put_nowait)
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+    async def delay_lock():
+        return await manager.call_inhibit("sleep", "Air 1S health monitor",
+                                          "Save a pre-sleep battery reading", "delay")
+
+    async def collect():
+        fd = await delay_lock()
+        pair = None
+        recovery = recovery_pair = None
+        due = time.monotonic() + INTERVAL
+        try:
+            # Catch a delayed journal write or an interrupted previous session.
+            complete_request(db, db.execute("SELECT id,boot,wall,data FROM events WHERE kind='sleep' ORDER BY id DESC LIMIT 1").fetchone())
+            record(db, boot, "start")
+            notify = os.environ.get("NOTIFY_SOCKET")
+            if notify:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+                    sock.sendto(b"READY=1", notify.replace("@", "\0", 1) if notify.startswith("@") else notify)
+            while True:
+                timeout = max(0, min(due, recovery or due) - time.monotonic())
+                try:
+                    going_down = await asyncio.wait_for(queue.get(), timeout)
+                except asyncio.TimeoutError:
+                    if recovery is not None and time.monotonic() >= recovery:
+                        record(db, boot, "recovery", recovery_pair)
+                        recovery = None
+                    if time.monotonic() >= due:
+                        record(db, boot, "sample")
+                        due = time.monotonic() + INTERVAL
+                    continue
+                if going_down:
+                    recovery = None
+                    pair = uuid.uuid4().hex
+                    try:
+                        record(db, boot, "sleep", pair)
+                    finally:
+                        if fd is not None:
+                            os.close(fd)
+                            fd = None
+                else:
+                    if fd is None:
+                        fd = await delay_lock()
+                    record(db, boot, "wake", pair)
+                    if pair:
+                        complete_request(db, db.execute("SELECT id,boot,wall,data FROM events WHERE kind='sleep' AND pair=?", (pair,)).fetchone())
+                    recovery_pair, pair = pair, None
+                    recovery = time.monotonic() + 30
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    task = asyncio.create_task(collect())
+    disconnected = asyncio.create_task(bus.wait_for_disconnect())
+    try:
+        done, _ = await asyncio.wait((task, disconnected), return_when=asyncio.FIRST_COMPLETED)
+        for finished in done:
+            finished.result()
+        raise RuntimeError("Lost logind connection")
+    finally:
+        task.cancel()
+        disconnected.cancel()
+        await asyncio.gather(task, disconnected, return_exceptions=True)
+        bus.disconnect()
+
+
+def fmt(value, places=1):
+    return "?" if value is None else f"{value:.{places}f}"
+
+
+def stamp(wall):
+    return datetime.fromtimestamp(wall).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+def duration(seconds):
+    return f"{seconds:.1f} s" if seconds < 60 else f"{seconds/60:.1f} min"
+
+
+def sleep_result(start, wake):
+    a, b = start["data"], wake["data"]
+    elapsed = wake["bt"] - start["bt"]
+    slept = elapsed - (wake["mono"] - start["mono"])
+    success = a["sleep_ok"] is not None and b["sleep_ok"] == a["sleep_ok"] + 1
+    failed = None not in (a["sleep_fail"], b["sleep_fail"]) and b["sleep_fail"] > a["sleep_fail"]
+    outcome = "failed" if failed else "confirmed" if success else "unconfirmed"
+    parts = [duration(elapsed), outcome, f"system asleep {duration(max(0, slept))}"]
+    if success and b.get("hw_sleep_us") is not None:
+        parts.append(f"kernel-reported hardware sleep {duration(b['hw_sleep_us']/1000000)}")
+    if failed and b.get("last_failed_step"):
+        parts.append(f"kernel step {b['last_failed_step']}")
+    rate = None
+    if (outcome == "confirmed" and a["ac"] == b["ac"] == 0 and
+            None not in (a["energy_now"], b["energy_now"])):
+        loss = (a["energy_now"] - b["energy_now"]) / 1e6
+        parts.append(f"battery change {0.0 if loss == 0 else -loss:+.3f} Wh")
+        if elapsed >= 600 and loss >= 0:
+            rate = loss * 3600 / elapsed
+            parts.append(f"{rate:.2f} W standby")
+            if a.get("energy_full"):
+                parts.append(f"{rate*1e8/a['energy_full']:.2f}%/h")
+    return parts, rate
+
+
+def report(rows):
+    if not rows:
+        print("No samples in this period.")
+        return
+    last = rows[-1]["data"]
+    print(f"Records: {len(rows)} across {len({r['boot'] for r in rows})} boot(s), "
+          f"{stamp(rows[0]['wall'])} to {stamp(rows[-1]['wall'])}.")
+    print(f"Latest battery: {fmt(last['capacity'],0)}%, {last['status'] or '?'}, AC={last['ac']}, "
+          f"{fmt(last['energy_now']/1e6 if last['energy_now'] is not None else None,2)} Wh, "
+          f"{fmt(last['power_now']/1e6 if last['power_now'] is not None else None,2)} W battery rate, "
+          f"charge mode {last.get('charge_mode') or '?'}.")
+    awake = [r["data"] for r in rows if r["kind"] in ("start", "sample", "recovery")]
+    watts = [a["power_now"]/1e6 for a in awake if a["ac"] == 0 and a["status"] == "Discharging" and a["power_now"] is not None]
+    temps = [a["k10temp_mC"]/1000 for a in awake if a.get("k10temp_mC") is not None]
+    if watts:
+        print(f"Awake unplugged draw: median {statistics.median(watts):.2f} W across {len(watts)} readings.")
+    if temps:
+        print(f"Highest sampled awake CPU temperature: {max(temps):.1f} °C.")
+    daily = {}
+    for r in rows:
+        if r["kind"] in ("sample", "start", "recovery") and r["data"]["capacity"] is not None:
+            day = datetime.fromtimestamp(r["wall"]).date()
+            daily.setdefault(day, []).append(r["data"]["capacity"])
+    for day, values in daily.items():
+        print(f"  {day}  observed charge {min(values)}–{max(values)}%, {len(values)} awake readings")
+    pending = {}
+    wakes = 0
+    for r in rows:
+        kind, pair, d = r["kind"], r["pair"], r["data"]
+        if kind == "start":
+            print(f"{stamp(r['wall'])}  Monitor started · SteamOS {d.get('image')} · kernel {d.get('kernel')}")
+        elif kind == "sleep":
+            pending[(r["boot"], pair)] = r
+        elif kind == "wake":
+            wakes += 1
+            start = pending.pop((r["boot"], pair), None)
+            if not start:
+                print(f"{stamp(r['wall'])}  Wake without a matching pre-sleep sample in this period.")
+                continue
+            parts, _ = sleep_result(start, r)
+            pre = start["data"]
+            counts = pre.get("wake_counts", {})
+            candidates = [k for k,v in d.get("wake_counts", {}).items() if k in counts and v > counts[k]]
+            irq = f"IRQ {d['irq']} ({d.get('irq_action') or 'unmapped'})" if d.get("irq") is not None else "unknown"
+            print(f"{stamp(start['wall'])} → {stamp(r['wall'])}  " + " · ".join(parts))
+            steam = " (Steam logged its suspend command)" if pre.get("steam_command") else ""
+            print(f"  Requested by {pre.get('requester','unknown')}{steam}; nearby logind event: {pre.get('nearby_event','none recorded')}; "
+                  f"wake IRQ: {irq}; wake-counter candidates: {', '.join(candidates) or 'none'}.")
+        elif kind == "recovery":
+            print(f"  {stamp(r['wall'])}  Recovery check: Wi-Fi {d['wifi']}, display {d['display']}, "
+                  f"sound cards {d['sound_cards']}, input event devices {d['input_events']}.")
+    for start in pending.values():
+        print(f"{stamp(start['wall'])}  Sleep request; no matching wake in this monitoring window.")
+    if not wakes and not pending:
+        print("No sleep/wake cycles recorded in this period.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["monitor", "report", "export"], nargs="?", default="report")
+    parser.add_argument("--days", type=int, default=7, choices=range(1,31), metavar="1..30")
+    args = parser.parse_args()
+    if args.command == "monitor":
+        os.umask(0o077)
+        STATE.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(DB)) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, wall REAL, boot TEXT, bt REAL, mono REAL, kind TEXT, pair TEXT, data TEXT)")
+            db.execute("CREATE INDEX IF NOT EXISTS event_time ON events(wall)")
+            asyncio.run(monitor(db))
+    elif not DB.is_file():
+        print("No monitoring history yet.")
+    else:
+        with closing(sqlite3.connect(DB.as_uri()+"?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            rows = [dict(row) for row in db.execute("SELECT * FROM events WHERE wall>=? ORDER BY id", (time.time()-args.days*DAY,))]
+        for row in rows:
+            row["data"] = json.loads(row["data"])
+        if args.command == "report":
+            report(rows)
+        else:
+            for row in rows:
+                print(json.dumps(row))
+
+
+if __name__ == "__main__":
+    main()

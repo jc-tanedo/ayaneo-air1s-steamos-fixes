@@ -1,0 +1,15 @@
+[Unit]
+Description=Air 1S battery and sleep monitor
+After=dbus.service
+
+[Service]
+Type=notify
+ExecStart=%h/.local/bin/air1s-health monitor
+Restart=on-failure
+RestartSec=30
+Nice=10
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

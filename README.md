@@ -4,7 +4,7 @@
 
 ## Contents
 
-[Install](#install) · [Gaming Mode controls](#gaming-mode-controls) · [Optional and experimental fixes](#optional-and-experimental-fixes) · [Updates and removal](#updates-and-removal) · [Troubleshooting](#troubleshooting) · [Credits](#credits)
+[Install](#install) · [Gaming Mode controls](#gaming-mode-controls) · [Optional and experimental fixes](#optional-and-experimental-fixes) · [Debug monitor](#debug-monitor) · [Updates and removal](#updates-and-removal) · [Troubleshooting](#troubleshooting) · [Credits](#credits)
 
 ## Install
 
@@ -187,6 +187,31 @@ The installer’s session launcher persists across reboots and starts stock Game
 
 </details>
 
+## Debug monitor
+
+Select **Debug → Battery & Sleep Monitor** to collect a local history for the Air 1S. This option starts unchecked. It runs in the SteamOS user session, samples every five minutes while awake, and takes readings immediately before sleep, after wake, and again about 30 seconds later. You can read the report in Konsole or over SSH.
+
+```bash
+~/.local/bin/air1s-health report --days 7
+```
+
+<details>
+<summary><strong>Measurements, interpretation, export and removal</strong></summary>
+
+- **Battery and thermals.** The recorder samples battery percentage, remaining and full energy, design capacity, cycle count, charge mode, AC state, power, CPU/GPU temperatures and fan speed where available. The report shows daily charge ranges and sampled awake draw. An instantaneous reading averages neither a whole game nor a whole day.
+- **Sleep and wake.** Each pair is tied to one boot and one sleep request. The monitor saves the requester or nearby button/lid evidence when logind reports it, the kernel’s suspend success/failure counters, the first reported wake IRQ, and changes in per-device wake counters. Candidates can share an interrupt. A missing IRQ or a zero hardware-sleep reading leaves the physical wake source or hardware residency uncertain.
+- **Standby drain.** For a confirmed sleep with AC disconnected at both ends, the report shows the energy change. For intervals of at least ten minutes with nonnegative loss, it also shows average watts and percent of full capacity per hour. An overnight unplugged interval gives the gauge more time to resolve small changes. AC changes during sleep can affect the estimate. Wi-Fi link state, internal panel power and sound/input device counts give post-wake recovery clues. Visible output, audio playback and controller response still need a hands-on check.
+- **Storage.** A private SQLite database under `~/.local/state/ayaneo-air1s-health/` (or `$XDG_STATE_HOME`) keeps up to 30 days and about 12,000 records. Nothing is uploaded. Logging pauses across logout or shutdown. Each service start records the boot ID, SteamOS build and kernel; unmatched transitions appear in the report.
+
+```bash
+systemctl --user status ayaneo-air1s-health.service
+~/.local/bin/air1s-health export --days 7 > air1s-health.jsonl
+```
+
+Uncheck the monitor and apply to stop and remove it. The database stays on the handheld for later review or reinstallation.
+
+</details>
+
 ## Updates and removal
 
 To update, open Konsole in the existing clone and run these commands. Review your selected fixes before applying.
@@ -283,6 +308,7 @@ For handheld efficiency measurements and the status of features outside the inst
 - **Thrustmaster Wheels** uses Kimplul and contributors’ force-feedback driver, its HID and USB wheel initializers, and its Steam Deck hidraw access rules. [Pinned hid-tmff2 source](https://github.com/Kimplul/hid-tmff2/tree/de19c2c3a18e9d1d3dc4e89eae13d8413e3353d2) · [Pinned hid-tminit source](https://github.com/Kimplul/hid-tminit/tree/8c4547288a6c182ed4ff131e36f710f11a76c4a9)
 - **Obsidian OLED Theme** builds on EMERALD0874’s MIT-licensed Obsidian v4.2. DeckThemes distributes the theme and maintains CSS Loader, and the Decky Plugin Store distributes the plugin. The Air 1S rules adapt the theme to the tested Steam build. [Obsidian source revision](https://github.com/EMERALD0874/Steam-Deck-Themes/tree/8cd3e3c) · [Obsidian on DeckThemes](https://deckthemes.com/themes/view?themeId=f16cf40d-7ccc-4981-95bf-77b28e8d101e) · [CSS Loader](https://github.com/DeckThemes/SDH-CssLoader) · [Decky Plugin Store](https://plugins.deckbrew.xyz/)
 - **Decky Loader and NPU Scaling** use the SteamDeckHomebrew stable installer and plugin tools, Valve’s Gamescope, AMD FidelityFX FSR 1, and the AMD/Xilinx XDNA and XRT stack. [Decky installer](https://github.com/SteamDeckHomebrew/decky-installer) · [Scaler credits and pinned sources](experiments/npu-scaler/README.md#credits)
+- **Battery & Sleep Monitor** uses systemd-logind sleep notifications and Linux power-supply, hwmon and suspend statistics. [systemd sleep inhibitor protocol](https://github.com/systemd/systemd/blob/main/docs/INHIBITOR_LOCKS.md) · [Kernel power statistics](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-power)
 - **Installer and verification** use Python curses for the checklist, pacman and GnuPG for package selection and signatures, and Linux's AMDGPU sensor to check power draw. Podman and the official Rust image provide the build environment for the InputPlumber backport. [Python curses](https://docs.python.org/3/library/curses.html) · [pacman](https://archlinux.org/pacman/) · [GnuPG](https://gnupg.org/) · [AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html) · [Podman](https://podman.io/) · [Official Rust container image](https://hub.docker.com/_/rust)
 
 The project scripts use [GPL version 2](LICENSE). The vendored drivers retain their upstream notices. RyzenAdj is downloaded from its pinned upstream release and built locally under its upstream license. The InputPlumber source and gyro patch use [InputPlumber's GPL-3.0-or-later license](https://github.com/ShadowBlip/InputPlumber/blob/v0.78.0/LICENSE).

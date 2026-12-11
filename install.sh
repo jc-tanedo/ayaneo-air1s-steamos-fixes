@@ -58,6 +58,7 @@ source "$project/scripts/install-lavd"
 source "$project/scripts/install-decky"
 source "$project/scripts/install-npu"
 source "$project/scripts/install-obsidian"
+source "$project/scripts/install-health"
 
 source "$project/scripts/manage-fixes"
 
@@ -67,7 +68,7 @@ flock -n 9 || { printf 'Another Air 1S installer is open.\n' >&2; exit 1; }
 
 hostname_description="Set the system hostname to air1s"
 hostname_blocker=
-fixes=(audio tdp battery gyro buttons led hostname wheel lavd decky cssloader obsidian npu)
+fixes=(audio tdp battery gyro buttons led hostname wheel lavd decky cssloader obsidian npu health)
 declare -A labels=(
     [audio]='Audio'
     [tdp]='TDP Controls'
@@ -82,8 +83,9 @@ declare -A labels=(
     [cssloader]='CSS Loader'
     [obsidian]='Obsidian OLED Theme'
     [npu]='NPU Scaling'
+    [health]='Battery & Sleep Monitor'
 )
-declare -A groups=([hostname]=Optional [wheel]=Optional [lavd]=Optional [decky]=Optional [cssloader]=Optional [obsidian]=Optional [npu]=Experimental)
+declare -A groups=([hostname]=Optional [wheel]=Optional [lavd]=Optional [decky]=Optional [cssloader]=Optional [obsidian]=Optional [npu]=Experimental [health]=Debug)
 declare -A installed remove refresh
 fresh=1
 [[ ! -d $history ]] || fresh=0
@@ -290,9 +292,10 @@ if [[ ${refresh[cssloader]} == ON && ! -f $cssloader_receipt ]]; then
 fi
 if [[ ${refresh[obsidian]} == ON ]]; then install_obsidian; fi
 if [[ ${refresh[npu]} == ON ]]; then install_npu; fi
+if [[ ${refresh[health]} == ON ]]; then install_health; fi
 
 # Complete new installations before removing any deselected fixes.
-for fix in audio tdp battery led hostname wheel lavd npu obsidian cssloader decky; do
+for fix in audio tdp battery led hostname wheel lavd npu obsidian cssloader decky health; do
     if [[ ${remove[$fix]} == ON ]]; then
         "remove_$fix"
         printf 'Removed %s.\n' "${labels[$fix]}"

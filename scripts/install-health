@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-only
+health_description='Local battery history, sleep requests and wake evidence'
+health_blocker=
+health_unit=ayaneo-air1s-health.service
+health_unit_path="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$health_unit"
+health_bin="$HOME/.local/bin/air1s-health"
+if ! python3 -c 'import dbus_next, sqlite3' 2>/dev/null; then
+    health_blocker='Battery & Sleep Monitor requires Python dbus-next and SQLite.'
+fi
+
+install_health() {
+    local active=0 changed=0
+    if [[ -n $health_blocker ]]; then echo "$health_blocker" >&2; return 1; fi
+    systemctl --user is-active --quiet "$health_unit" && active=1
+    if ! cmp -s -- "$project/health/air1s-health" "$health_bin"; then
+        install -D -m 0755 -- "$project/health/air1s-health" "$health_bin"
+        changed=1
+    fi
+    if ! cmp -s -- "$project/systemd/$health_unit" "$health_unit_path"; then
+        install -D -m 0644 -- "$project/systemd/$health_unit" "$health_unit_path"
+        changed=1
+    fi
+    systemctl --user daemon-reload
+    systemctl --user enable "$health_unit"
+    if (( changed && active )); then
+        systemctl --user restart "$health_unit"
+    else
+        systemctl --user start "$health_unit"
+    fi
+    echo 'Battery & Sleep Monitor is recording. Run ~/.local/bin/air1s-health report.'
+}
+
+remove_health() {
+    systemctl --user disable --now "$health_unit"
+    rm -f -- "$health_bin" "$health_unit_path"
+    systemctl --user daemon-reload
+    echo 'Battery and sleep history is preserved in your local state directory.'
+}
