@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+audio_config=/etc/ayaneo-air1s-audio
+audio_cache="/home/.steamos/ayaneo-air1s-audio/$kernel"
+audio_device=/sys/bus/i2c/devices/i2c-AWDZ8830:00
+audio_firmware="$project/firmware/awinic_smartk_acf.bin"
+audio_description='Internal speakers'
+audio_blocker=
+
+if [[ ! -f $audio_firmware ]]; then
+    for existing_firmware in "$audio_config/aw87xxx_acf_air1s.bin" /usr/lib/firmware/aw87xxx_acf_air1s.bin; do
+        if [[ -f $existing_firmware ]]; then
+            audio_firmware=$existing_firmware
+            break
+        fi
+    done
+fi
+
+if [[ ! -r $audio_device/modalias ]]; then
+    audio_description='Awinic amplifier unavailable'
+    audio_blocker='SteamOS did not detect the AWDZ8830 amplifier. Uncheck Audio to choose the other fix.'
+elif [[ ! -r $audio_firmware ]] ||
+     ! printf '%s  %s\n' d29703932b73a6588c131ea20d0f2d2cf76221018aa179984a758da2982dab15 "$audio_firmware" |
+     sha256sum --status --check; then
+    audio_description='Requires verified AYANEO firmware'
+    audio_blocker='Put the verified awinic_smartk_acf.bin from the AYANEO ZIP in firmware/ as described in README.md. Uncheck Audio to continue with TDP Controls only.'
+fi
+
+prepare_audio() {
+    local modalias
+    modalias=$(cat "$audio_device/modalias")
+    if [[ ! -L $audio_device/driver ]] &&
+       ! modprobe --resolve-alias "$modalias" >/dev/null 2>&1 &&
+       ! matching_module "$audio_cache/snd-soc-aw87xxx.ko" snd_soc_aw87xxx; then
+        printf 'Building the speaker driver for %s.\n' "$kernel"
+        bash "$project/scripts/build-module" "$work/snd-soc-aw87xxx.ko" "$project/driver"
+    fi
+}
+
+install_audio() {
+    local route=ayaneo-air1s-speaker-route.service repair=ayaneo-air1s-speaker-repair.service
+    local timer=ayaneo-air1s-speaker-repair.timer keep=60-ayaneo-air1s-audio.conf
+
+    sudo -n install -d -m 0755 -- "$audio_config/driver"
+    sudo -n install -m 0755 -- "$project/scripts/build-sdk" "$project/scripts/build-module" "$audio_config/"
+    sudo -n install -m 0755 -- "$project/scripts/restore-audio" "$audio_config/"
+    if [[ $audio_firmware != "$audio_config/aw87xxx_acf_air1s.bin" ]]; then
+        sudo -n install -m 0644 -- "$audio_firmware" "$audio_config/aw87xxx_acf_air1s.bin"
+    fi
+    sudo -n install -m 0644 -- "$project/driver/"* "$audio_config/driver/"
+    if [[ -r $work/snd-soc-aw87xxx.ko ]]; then
+        sudo -n install -D -m 0644 -- "$work/snd-soc-aw87xxx.ko" "$audio_cache/snd-soc-aw87xxx.ko"
+    fi
+    sudo -n install -m 0644 -- "$project/systemd/$route" "$project/systemd/$repair" "$project/systemd/$timer" "$units/"
+    sudo -n install -m 0644 -- "$project/config/$keep" "/etc/atomic-update.conf.d/$keep"
+
+    sudo -n systemd-analyze verify "$units/$route" "$units/$repair" "$units/$timer"
+    sudo -n systemctl daemon-reload
+    sudo -n systemctl enable "$route" "$timer"
+    sudo -n systemctl start "$repair"
+    sudo -n systemctl start "$timer"
+}

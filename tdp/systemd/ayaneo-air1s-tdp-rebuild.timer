@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the AYANEO Air 1S TDP driver after SteamOS boots
+
+[Timer]
+OnBootSec=20s
+OnUnitInactiveSec=5min
+AccuracySec=10s
+Unit=ayaneo-air1s-tdp-rebuild.service
+
+[Install]
+WantedBy=timers.target

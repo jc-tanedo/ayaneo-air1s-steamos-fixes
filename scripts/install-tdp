@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+tdp_config=/etc/ayaneo-air1s-tdp
+tdp_cache="/home/.steamos/ayaneo-air1s-tdp/$kernel"
+tdp_description='Native Gaming Mode power limit'
+tdp_blocker=
+
+if [[ $(id -un) != deck ]] || ! grep -Fq 'AMD Ryzen 7 7840U' /proc/cpuinfo; then
+    tdp_description='Requires a Ryzen 7 7840U and the deck account'
+    tdp_blocker='TDP Controls is supported on an Air 1S with Ryzen 7 7840U in the SteamOS deck account. Uncheck TDP Controls to install Audio only.'
+elif ! python3 -c 'import dbus_next' >/dev/null 2>&1; then
+    tdp_description='SteamOS D-Bus Python package unavailable'
+    tdp_blocker='TDP Controls needs the SteamOS python-dbus-next package. Uncheck TDP Controls to install Audio only.'
+fi
+
+prepare_tdp() {
+    if ! matching_module "$tdp_config/ryzen_smu.ko" ryzen_smu &&
+       ! matching_module "$tdp_cache/ryzen_smu.ko" ryzen_smu; then
+        printf 'Building the Ryzen SMU driver for %s.\n' "$kernel"
+        bash "$project/scripts/build-module" "$work/ryzen_smu.ko" "$project/tdp/driver" smu
+    fi
+    if [[ ! -x $tdp_config/ryzenadj ]]; then
+        printf 'Building RyzenAdj.\n'
+        bash "$project/scripts/build-ryzenadj" "$work/ryzenadj"
+    fi
+}
+
+install_tdp() {
+    local bridge=ayaneo-air1s-tdp.service rebuild=ayaneo-air1s-tdp-rebuild.service
+    local timer=ayaneo-air1s-tdp-rebuild.timer policy=org.ayaneo.Air1sTdp1.conf
+    local remote=ayaneo-air1s-tdp.toml keep=61-ayaneo-air1s-tdp.conf
+    local source="$project/tdp"
+
+    sudo -n install -d -m 0755 -- "$tdp_config/driver" "$tdp_cache"
+    sudo -n install -m 0644 -- "$source/driver/"* "$tdp_config/driver/"
+    sudo -n install -m 0755 -- "$project/scripts/build-sdk" "$project/scripts/build-module" "$tdp_config/"
+    sudo -n install -m 0755 -- "$source/recover-kernel" "$tdp_config/"
+    sudo -n install -m 0644 -- "$source/tdp-bridge.py" "$source/power.py" "$tdp_config/"
+    if [[ -x $work/ryzenadj ]]; then
+        sudo -n install -m 0755 -- "$work/ryzenadj" "$tdp_config/ryzenadj"
+    fi
+    if [[ -r $work/ryzen_smu.ko ]]; then
+        sudo -n install -m 0644 -- "$work/ryzen_smu.ko" "$tdp_cache/ryzen_smu.ko"
+    elif ! matching_module "$tdp_cache/ryzen_smu.ko" ryzen_smu; then
+        sudo -n install -m 0644 -- "$tdp_config/ryzen_smu.ko" "$tdp_cache/ryzen_smu.ko"
+    fi
+    if ! matching_module "$tdp_config/ryzen_smu.ko" ryzen_smu; then
+        sudo -n install -m 0644 -- "$tdp_cache/ryzen_smu.ko" "$tdp_config/ryzen_smu.ko"
+    fi
+
+    sudo -n install -m 0644 -- "$source/systemd/$bridge" "$source/systemd/$rebuild" "$source/systemd/$timer" "$units/"
+    sudo -n install -D -m 0644 -- "$source/systemd/20-kernel-match.conf" "$units/$bridge.d/20-kernel-match.conf"
+    sudo -n install -D -m 0644 -- "$source/config/$policy" "/etc/dbus-1/system.d/$policy"
+    sudo -n install -D -m 0644 -- "$source/config/$remote" "/etc/steamos-manager/remotes.d/$remote"
+    sudo -n install -m 0644 -- "$source/config/$keep" "/etc/atomic-update.conf.d/$keep"
+
+    sudo -n systemd-analyze verify "$units/$bridge" "$units/$rebuild" "$units/$timer"
+    sudo -n busctl --system call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
+    sudo -n systemctl daemon-reload
+    sudo -n systemctl enable --now "$bridge" "$timer"
+    systemctl --user restart steamos-manager.service
+    for attempt in {1..20}; do
+        if steamosctl get-tdp-limit 2>/dev/null; then
+            return 0
+        fi
+        sleep 0.25
+    done
+    printf 'SteamOS did not expose TDP Controls. Check the TDP service log in README.md.\n' >&2
+    return 1
+}

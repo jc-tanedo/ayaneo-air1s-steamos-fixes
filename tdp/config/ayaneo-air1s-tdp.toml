@@ -1,0 +1,3 @@
+[TdpLimit1]
+bus_name = "org.ayaneo.Air1sTdp1"
+object_path = "/org/ayaneo/Air1sTdp1"

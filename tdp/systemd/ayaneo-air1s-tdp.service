@@ -1,0 +1,15 @@
+[Unit]
+Description=AYANEO Air 1S native SteamOS TDP control
+After=dbus.service
+Requires=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.ayaneo.Air1sTdp1
+ExecStart=/usr/bin/python3 -s /etc/ayaneo-air1s-tdp/tdp-bridge.py
+Environment=PYTHONUNBUFFERED=1
+TimeoutStartSec=20s
+TimeoutStopSec=20s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Rebuild the AYANEO Air 1S TDP driver for the active SteamOS kernel
+RequiresMountsFor=/home/.steamos
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/etc/ayaneo-air1s-tdp/recover-kernel recover
+Nice=10
+TimeoutStartSec=12min

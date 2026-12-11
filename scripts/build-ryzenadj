@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+
+bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+output=${1:?Specify the path for the RyzenAdj executable}
+if (( EUID == 0 )); then
+    printf 'Build RyzenAdj as your normal SteamOS user.\n' >&2
+    exit 1
+fi
+source "$bundle/build-sdk"
+
+work=$(mktemp -d /var/tmp/ayaneo-air1s-ryzenadj.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/headers" "$work/source"
+prepare_sdk
+fetch_toolchain gcc binutils
+
+# Use the installed libraries and their matching headers for the userspace tool.
+for package in glibc linux-api-headers pciutils; do
+    read -r _ version < <(pacman -Q "$package")
+    url=$(pacman -Spdd --cachedir "$work/packages" --print-format '%l' "$package")
+    archive="$package-${version#*:}-$(uname -m).pkg.tar.zst"
+    if [[ $package == linux-api-headers && $url == *-any.pkg.tar.zst ]]; then
+        archive="$package-${version#*:}-any.pkg.tar.zst"
+    fi
+    fetch_signed_package "${url%/*}/$archive" "$work/headers" usr/include/
+done
+
+curl --silent --show-error --fail --location --proto '=https' --max-time 60 \
+    'https://codeload.github.com/FlyGoat/RyzenAdj/tar.gz/refs/tags/v0.19.0' -o "$work/ryzenadj.tar.gz"
+printf '%s  %s\n' d1998b6c2d1b564f5d43c786cbf764ca9a1d8bb213e2001f98f611ead3087c7e "$work/ryzenadj.tar.gz" |
+    sha256sum --check --status
+bsdtar -xf "$work/ryzenadj.tar.gz" -C "$work/source" --strip-components 1
+
+cd -- "$work/source"
+sdk_bin="$work/sdk/usr/bin"
+env "PATH=$sdk_bin:/usr/bin:/bin" "LD_LIBRARY_PATH=$work/sdk/usr/lib" \
+    "$sdk_bin/gcc" -D_LIBRYZENADJ_INTERNAL -O2 -fvisibility=hidden \
+    -isystem "$work/headers/usr/include" \
+    lib/linux/osdep_linux.c lib/linux/osdep_linux_mem.c lib/linux/osdep_linux_smu_kernel_module.c \
+    lib/nb_smu_ops.c lib/api.c lib/cpuid.c argparse.c main.c -lpci -o "$work/ryzenadj"
+"$work/ryzenadj" --help >/dev/null
+install -m 0755 -- "$work/ryzenadj" "$output"

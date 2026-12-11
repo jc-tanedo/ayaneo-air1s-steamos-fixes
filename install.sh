@@ -3,74 +3,85 @@
 set -euo pipefail
 
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-firmware="$project/firmware/awinic_smartk_acf.bin"
-firmware_sha256=d29703932b73a6588c131ea20d0f2d2cf76221018aa179984a758da2982dab15
-config=/etc/ayaneo-air1s-audio
-device=/sys/bus/i2c/devices/i2c-AWDZ8830:00
 kernel=$(uname -r)
-cache="/home/.steamos/ayaneo-air1s-audio/$kernel"
-route=ayaneo-air1s-speaker-route.service
-repair=ayaneo-air1s-speaker-repair.service
-timer=ayaneo-air1s-speaker-repair.timer
-keep=60-ayaneo-air1s-audio.conf
-module_name=snd-soc-aw87xxx.ko
+units=/etc/systemd/system
 
 if (( EUID == 0 )); then
     printf 'Run bash install.sh from your normal SteamOS Konsole session.\n' >&2
     exit 1
 fi
-
 if [[ $(cat /sys/class/dmi/id/sys_vendor) != AYANEO ||
-      $(cat /sys/class/dmi/id/product_name) != 'AIR 1S' ||
-      ! -r $device/modalias ]] || ! command -v steamos-readonly >/dev/null; then
-    printf 'This installer requires SteamOS on an AYANEO Air 1S with the AWDZ8830 amplifier.\n' >&2
+      $(cat /sys/class/dmi/id/product_name) != 'AIR 1S' ]] ||
+   ! command -v steamos-readonly >/dev/null; then
+    printf 'This installer requires SteamOS on an AYANEO Air 1S.\n' >&2
     exit 1
 fi
-
-if [[ ! -f $firmware ]]; then
-    printf 'Missing firmware. Copy awinic_smartk_acf.bin from the AYANEO driver ZIP to %s.\n' "$firmware" >&2
-    printf 'See README.md for the download and extraction path.\n' >&2
-    exit 1
-fi
-if ! printf '%s  %s\n' "$firmware_sha256" "$firmware" | sha256sum --check --status; then
-    printf 'The firmware checksum differs from the verified AIR 1S file. Check the source path in README.md.\n' >&2
+if [[ ! -t 0 || ! -t 2 ]] || ! command -v whiptail >/dev/null; then
+    printf 'Open Konsole on SteamOS and run bash install.sh with whiptail available.\n' >&2
     exit 1
 fi
 
 matching_module() {
-    local version
+    local name version
     [[ -r $1 ]] || return 1
-    version=$(modinfo -F vermagic "$1") || return 1
-    [[ ${version%% *} == "$kernel" ]]
+    name=$(modinfo -F name "$1" 2>/dev/null) || return 1
+    version=$(modinfo -F vermagic "$1" 2>/dev/null) || return 1
+    [[ $name == "$2" && ${version%% *} == "$kernel" ]]
 }
 
-module=
-alias=$(cat "$device/modalias")
-if [[ ! -L $device/driver ]] &&
-   ! modprobe --resolve-alias "$alias" >/dev/null 2>&1 &&
-   ! matching_module "$cache/$module_name"; then
-    work=$(mktemp -d)
-    trap 'rm -rf -- "$work"' EXIT
-    module="$work/$module_name"
-    printf 'Building the speaker driver for %s.\n' "$kernel"
-    bash "$project/scripts/build-module" "$module" "$project/driver"
+source "$project/scripts/install-audio"
+source "$project/scripts/install-tdp"
+
+audio_selected=ON
+tdp_selected=ON
+while true; do
+    if ! selected=$(whiptail --title 'AYANEO Air 1S SteamOS fixes' \
+        --notags --separate-output --ok-button Install --output-fd 3 \
+        --checklist $'Space toggles a fix. Enter installs the selected fixes.\nFirst-time builds require internet access.' \
+        16 74 2 \
+        audio "Audio · $audio_description" "$audio_selected" \
+        tdp "TDP Controls · $tdp_description" "$tdp_selected" 3>&1 1>&2); then
+        exit 0
+    fi
+
+    audio_selected=OFF
+    tdp_selected=OFF
+    while IFS= read -r fix; do
+        case "$fix" in
+            audio) audio_selected=ON ;;
+            tdp) tdp_selected=ON ;;
+        esac
+    done <<< "$selected"
+    [[ $audio_selected == ON || $tdp_selected == ON ]] || exit 0
+
+    if [[ $audio_selected == ON && -n $audio_blocker ]]; then
+        whiptail --title 'Audio setup' --msgbox "$audio_blocker" 12 74
+    elif [[ $tdp_selected == ON && -n $tdp_blocker ]]; then
+        whiptail --title 'TDP setup' --msgbox "$tdp_blocker" 12 74
+    else
+        break
+    fi
+done
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+if [[ $audio_selected == ON ]]; then
+    prepare_audio
+fi
+if [[ $tdp_selected == ON ]]; then
+    prepare_tdp
 fi
 
 sudo -v
-sudo -n install -d -m 0755 -- "$config/driver"
-sudo -n install -m 0755 -- "$project/scripts/restore-audio" "$project/scripts/build-module" "$config/"
-sudo -n install -m 0644 -- "$firmware" "$config/aw87xxx_acf_air1s.bin"
-sudo -n install -m 0644 -- "$project/driver/"* "$config/driver/"
-if [[ -n $module ]]; then
-    sudo -n install -d -m 0755 -- "$cache"
-    sudo -n install -m 0644 -- "$module" "$cache/$module_name"
+if [[ $audio_selected == ON ]]; then
+    install_audio
 fi
-sudo -n install -m 0644 -- "$project/systemd/$route" "$project/systemd/$repair" "$project/systemd/$timer" /etc/systemd/system/
-sudo -n install -m 0644 -- "$project/config/$keep" "/etc/atomic-update.conf.d/$keep"
-
-sudo -n systemd-analyze verify "/etc/systemd/system/$route" "/etc/systemd/system/$repair" "/etc/systemd/system/$timer"
-sudo -n systemctl daemon-reload
-sudo -n systemctl enable "$route" "$timer"
-sudo -n systemctl start "$repair"
-sudo -n systemctl start "$timer"
-printf '\nAir 1S speaker support is installed. Reboot SteamOS to apply the speaker routing.\n'
+if [[ $tdp_selected == ON ]]; then
+    install_tdp
+fi
+if [[ $audio_selected == ON ]]; then
+    printf '\nAudio installed. Reboot to apply speaker routing.\n'
+fi
+if [[ $tdp_selected == ON ]]; then
+    printf '\nTDP Controls installed. Open Quick Access → Performance in Gaming Mode.\n'
+fi

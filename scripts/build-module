@@ -5,6 +5,22 @@ set -euo pipefail
 bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 output=${1:?Specify the path for the built module}
 source_dir=${2:-"$bundle/driver"}
+case "${3:-audio}" in
+    audio)
+        module=snd-soc-aw87xxx
+        kbuild_options=(CONFIG_SND_SOC_AW87XXX=m)
+        ;;
+    smu)
+        module=ryzen_smu
+        kbuild_options=()
+        ;;
+    *)
+        printf 'Unknown module type: %s\n' "$3" >&2
+        exit 2
+        ;;
+esac
+
+source "$bundle/build-sdk"
 kernel=$(uname -r)
 read -r package < "/usr/lib/modules/$kernel/pkgbase"
 [[ $package =~ ^linux-neptune(-[[:alnum:]-]+)?$ ]]
@@ -14,34 +30,8 @@ work=$(mktemp -d /var/tmp/ayaneo-air1s-build.XXXXXXXX)
 staged_output=
 trap 'rm -rf -- "$work"; if [[ -n $staged_output ]]; then rm -f -- "$staged_output"; fi' EXIT
 chmod 0755 "$work"
-mkdir "$work/gpg" "$work/sdk" "$work/driver" "$work/packages"
-chmod 0700 "$work/gpg"
-for keyring in holo archlinux; do
-    gpg --batch --homedir "$work/gpg" --dearmor \
-        --output "$work/gpg/$keyring.gpg" "/usr/share/pacman/keyrings/$keyring.gpg"
-done
-
-fetch() {
-    local url=$1 filename=${1##*/} signature signer primary
-    [[ $url == https://steamdeck-packages.steamos.cloud/archlinux-mirror/* ]]
-    [[ $filename =~ ^[a-zA-Z0-9.+_:-]+[.]pkg[.]tar[.]zst$ ]]
-    curl --silent --show-error --fail --proto '=https' --connect-timeout 10 --max-time 150 --retry 2 \
-        "$url" -o "$work/$filename"
-    curl --silent --show-error --fail --proto '=https' --connect-timeout 10 --max-time 30 --retry 2 \
-        "$url.sig" -o "$work/$filename.sig"
-    signature=$(gpgv --homedir "$work/gpg" \
-        --keyring "$work/gpg/holo.gpg" \
-        --keyring "$work/gpg/archlinux.gpg" \
-        --status-fd 1 "$work/$filename.sig" "$work/$filename")
-    read -r signer primary < <(awk '$2 == "VALIDSIG" {print $3, $12}' <<< "$signature")
-    if grep -qE ' (BADSIG|ERRSIG|REVKEYSIG|EXPKEYSIG|EXPSIG|KEYEXPIRED|SIGEXPIRED) ' <<< "$signature" ||
-        grep -Fxqi -e "$signer" -e "${primary:-$signer}" /usr/share/pacman/keyrings/{archlinux,holo}-revoked; then
-        printf 'Package signature rejected for %s\n' "$filename" >&2
-        return 1
-    fi
-    bsdtar -xf "$work/$filename" -C "$work/sdk" --no-same-owner --no-same-permissions usr/
-    rm -- "$work/$filename" "$work/$filename.sig"
-}
+mkdir "$work/driver"
+prepare_sdk
 
 header_info=$(pacman -Spdd --cachedir "$work/packages" --print-format '%l' "$package-headers") || header_info=
 if [[ $header_info == https://steamdeck-packages.steamos.cloud/archlinux-mirror/* ]]; then
@@ -55,12 +45,8 @@ else
     header_url="$server/$headers"
 fi
 printf 'Fetching Valve kernel headers for %s\n' "$kernel"
-fetch "$header_url"
-
-tool_urls=$(pacman -Sp --cachedir "$work/packages" --print-format '%l' gcc binutils make pahole)
-while IFS= read -r url; do
-    fetch "$url"
-done < <(sort -u <<< "$tool_urls")
+fetch_signed_package "$header_url" "$work/sdk" usr/
+fetch_toolchain gcc binutils make pahole
 
 kernel_build="$work/sdk/usr/lib/modules/$kernel/build"
 [[ $(cat "$kernel_build/include/config/kernel.release") == "$kernel" ]]
@@ -68,7 +54,7 @@ cp -a -- "$source_dir/." "$work/driver/"
 sdk_bin="$work/sdk/usr/bin"
 build_command=(
     env "PATH=$sdk_bin:/usr/bin:/bin" "LD_LIBRARY_PATH=$work/sdk/usr/lib"
-    "$sdk_bin/make" -j4 -C "$kernel_build" "M=$work/driver" CONFIG_SND_SOC_AW87XXX=m modules
+    "$sdk_bin/make" -j4 -C "$kernel_build" "M=$work/driver" "${kbuild_options[@]}" modules
 )
 if (( EUID == 0 )); then
     chown -R nobody:nobody "$work/driver"
@@ -77,11 +63,13 @@ else
     "${build_command[@]}"
 fi
 
-module="$work/driver/snd-soc-aw87xxx.ko"
-[[ $(modinfo -F name "$module") == snd_soc_aw87xxx ]]
-[[ $(modinfo -F vermagic "$module" | cut -d ' ' -f 1) == "$kernel" ]]
-[[ $(modinfo -F alias "$module") == 'acpi*:AWDZ8830:*' ]]
+built_module="$work/driver/$module.ko"
+[[ $(modinfo -F name "$built_module") == "${module//-/_}" ]]
+[[ $(modinfo -F vermagic "$built_module" | cut -d ' ' -f 1) == "$kernel" ]]
+if [[ $module == snd-soc-aw87xxx ]]; then
+    [[ $(modinfo -F alias "$built_module") == 'acpi*:AWDZ8830:*' ]]
+fi
 staged_output=$(mktemp -- "$output.XXXXXXXX")
-install -m 0644 -- "$module" "$staged_output"
+install -m 0644 -- "$built_module" "$staged_output"
 mv -fT -- "$staged_output" "$output"
 staged_output=

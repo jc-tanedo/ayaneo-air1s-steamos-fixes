@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Shared package verification for the module and userspace builds.
+
+prepare_sdk() {
+    mkdir "$work/gpg" "$work/sdk" "$work/packages"
+    chmod 0700 "$work/gpg"
+    local keyring
+    for keyring in holo archlinux; do
+        gpg --batch --homedir "$work/gpg" --dearmor \
+            --output "$work/gpg/$keyring.gpg" "/usr/share/pacman/keyrings/$keyring.gpg"
+    done
+}
+
+fetch_signed_package() {
+    local url=$1 destination=$2 member=$3 filename=${1##*/} signature signer primary
+    [[ $url == https://steamdeck-packages.steamos.cloud/archlinux-mirror/* ]]
+    [[ $filename =~ ^[a-zA-Z0-9.+_:-]+[.]pkg[.]tar[.]zst$ ]]
+    curl --silent --show-error --fail --proto '=https' --connect-timeout 10 --max-time 150 --retry 2 \
+        "$url" -o "$work/$filename"
+    curl --silent --show-error --fail --proto '=https' --connect-timeout 10 --max-time 30 --retry 2 \
+        "$url.sig" -o "$work/$filename.sig"
+    signature=$(gpgv --homedir "$work/gpg" \
+        --keyring "$work/gpg/holo.gpg" \
+        --keyring "$work/gpg/archlinux.gpg" \
+        --status-fd 1 "$work/$filename.sig" "$work/$filename")
+    read -r signer primary < <(awk '$2 == "VALIDSIG" {print $3, $12}' <<< "$signature")
+    if grep -qE ' (BADSIG|ERRSIG|REVKEYSIG|EXPKEYSIG|EXPSIG|KEYEXPIRED|SIGEXPIRED) ' <<< "$signature" ||
+        grep -Fxqi -e "$signer" -e "${primary:-$signer}" /usr/share/pacman/keyrings/{archlinux,holo}-revoked; then
+        printf 'Package signature rejected for %s\n' "$filename" >&2
+        return 1
+    fi
+    bsdtar -xf "$work/$filename" -C "$destination" --no-same-owner --no-same-permissions "$member"
+    rm -- "$work/$filename" "$work/$filename.sig"
+}
+
+fetch_toolchain() {
+    local tool_urls url
+    tool_urls=$(pacman -Sp --cachedir "$work/packages" --print-format '%l' "$@")
+    while IFS= read -r url; do
+        fetch_signed_package "$url" "$work/sdk" usr/
+    done < <(sort -u <<< "$tool_urls")
+}

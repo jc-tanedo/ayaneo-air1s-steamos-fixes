@@ -4,3 +4,7 @@
 *.tar.gz
 *.ko
 *.ko.*
+
+# Python bytecode from the TDP bridge.
+__pycache__/
+*.pyc

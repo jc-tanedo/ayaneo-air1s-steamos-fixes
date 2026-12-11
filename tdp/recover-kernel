@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+
+bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+kernel=$(uname -r)
+cache="/home/.steamos/ayaneo-air1s-tdp/$kernel"
+module=ryzen_smu.ko
+installed="$bundle/$module"
+service=ayaneo-air1s-tdp.service
+
+compatible() {
+    local name version
+    [[ -r $1 ]] || return 1
+    name=$(modinfo -F name "$1" 2>/dev/null) || return 1
+    version=$(modinfo -F vermagic "$1" 2>/dev/null) || return 1
+    [[ $name == ryzen_smu && ${version%% *} == "$kernel" ]]
+}
+
+if [[ $(cat /sys/class/dmi/id/sys_vendor) != AYANEO ||
+      $(cat /sys/class/dmi/id/product_name) != 'AIR 1S' ]] ||
+   ! grep -Fq 'AMD Ryzen 7 7840U' /proc/cpuinfo; then
+    exit 1
+fi
+
+case "${1:-}" in
+    check)
+        [[ -d /sys/kernel/ryzen_smu_drv ]] || compatible "$installed"
+        ;;
+    recover)
+        systemctl is-enabled --quiet "$service" || exit 0
+        if [[ -d /sys/kernel/ryzen_smu_drv ]] || compatible "$installed"; then
+            if systemctl is-failed --quiet "$service"; then
+                systemctl start "$service"
+            fi
+            exit 0
+        fi
+        if ! compatible "$cache/$module"; then
+            printf 'Building Ryzen SMU for the new SteamOS kernel %s.\n' "$kernel"
+            install -d -m 0755 -- "$cache"
+            "$bundle/build-module" "$cache/$module" "$bundle/driver" smu
+            compatible "$cache/$module"
+        fi
+        staged=$(mktemp -- "$installed.XXXXXXXX")
+        trap 'rm -f -- "$staged"' EXIT
+        install -m 0644 -- "$cache/$module" "$staged"
+        mv -fT -- "$staged" "$installed"
+        compatible "$installed"
+        systemctl start "$service"
+        printf 'Restored the native TDP backend for %s.\n' "$kernel"
+        ;;
+    *)
+        printf 'Usage: %s check|recover\n' "${0##*/}" >&2
+        exit 2
+        ;;
+esac
