@@ -1,0 +1,12 @@
+[Unit]
+Description=Prepare the next SteamOS boot for the Air 1S Phoenix NPU
+After=systemd-modules-load.service
+RequiresMountsFor=/efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /etc/ayaneo-air1s-npu/boot.py apply
+TimeoutStartSec=45s
+
+[Install]
+WantedBy=multi-user.target

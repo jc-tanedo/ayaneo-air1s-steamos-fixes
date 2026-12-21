@@ -68,7 +68,7 @@ flock -n 9 || { printf 'Another Air 1S installer is open.\n' >&2; exit 1; }
 
 hostname_description="Set the system hostname to air1s"
 hostname_blocker=
-fixes=(audio tdp battery gyro buttons led hostname wheel lavd decky cssloader obsidian npu health)
+fixes=(audio tdp battery gyro buttons led hostname wheel lavd decky cssloader obsidian npu_auto npu health)
 declare -A labels=(
     [audio]='Audio'
     [tdp]='TDP Controls'
@@ -82,17 +82,18 @@ declare -A labels=(
     [decky]='Decky Loader'
     [cssloader]='CSS Loader'
     [obsidian]='Obsidian OLED Theme'
+    [npu_auto]='NPU Autosuspend'
     [npu]='NPU Scaling'
     [health]='Battery & Sleep Monitor'
 )
-declare -A groups=([hostname]=Optional [wheel]=Optional [lavd]=Optional [decky]=Optional [cssloader]=Optional [obsidian]=Optional [npu]=Experimental [health]=Debug)
+declare -A groups=([hostname]=Optional [wheel]=Optional [lavd]=Optional [decky]=Optional [cssloader]=Optional [obsidian]=Optional [npu_auto]=Optional [npu]=Experimental [health]=Debug)
 declare -A installed remove refresh
 fresh=1
 [[ ! -d $history ]] || fresh=0
 for fix in "${fixes[@]}"; do
     installed[$fix]=OFF
     if [[ -f ${evidence[$fix]} || ( $fix == lavd && -f $units/$lavd_service ) ||
-          ( $fix == npu && -f $npu_drop ) ||
+          ( $fix == npu && ( -f $npu_drop || -f $npu_config/scaling ) ) ||
           ( $fix == decky && ( -f $decky_binary || -f $decky_receipt ) ) ]]; then
         installed[$fix]=ON
         if [[ $fix != decky && $fix != cssloader && $fix != npu ]]; then fresh=0; fi
@@ -201,6 +202,11 @@ if [[ $release_decky == OFF && -d $history && " ${refresh[*]} ${remove[*]} " != 
     exit 0
 fi
 
+# Validate shared boot ownership before downloads or any installation.
+if npu_boot_changes && [[ $npu_auto_selected == ON || $npu_selected == ON ]]; then
+    check_npu_boot
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 if [[ ${refresh[audio]} == ON ]]; then
@@ -224,8 +230,6 @@ if [[ ${refresh[decky]} == ON ]]; then prepare_decky; fi
 if [[ ${refresh[cssloader]} == ON ]]; then prepare_cssloader; fi
 if [[ ${refresh[obsidian]} == ON ]]; then prepare_obsidian; fi
 if [[ ${refresh[npu]} == ON ]]; then
-    sudo -v
-    check_npu_driver
     prepare_npu
 fi
 
@@ -292,6 +296,8 @@ if [[ ${refresh[cssloader]} == ON && ! -f $cssloader_receipt ]]; then
 fi
 if [[ ${refresh[obsidian]} == ON ]]; then install_obsidian; fi
 if [[ ${refresh[npu]} == ON ]]; then install_npu; fi
+# Reconcile both flags once, even when switching from one to the other.
+if npu_boot_changes; then configure_npu_boot; fi
 if [[ ${refresh[health]} == ON ]]; then install_health; fi
 
 # Complete new installations before removing any deselected fixes.

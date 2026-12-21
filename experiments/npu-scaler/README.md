@@ -1,6 +1,6 @@
 # Phoenix NPU scaler for the AYANEO Air 1S
 
-For the installer-managed version, choose **Experimental → NPU Scaling** in the main installer. It selects Decky Loader and keeps the session launcher across reboots. The standalone trial instructions below use a one-boot launcher. [Installer instructions](../../README.md#install)
+For the installer-managed version, choose **Experimental → NPU Scaling** in the main installer. It selects Decky Loader, prepares the NPU boot entry and keeps the session launcher across reboots. Apply and reboot. **Optional → NPU Autosuspend** lets the worker release the XRT context after ten idle seconds and reconnect on demand. The standalone trial instructions below use a one-boot launcher. [Installer instructions](../../README.md#install)
 
 
 The **Air 1S NPU Scaler** Decky panel adds two system-wide filters for **1280×720 SDR** games on the **1920×1080** display.
@@ -42,6 +42,8 @@ A reboot restores the distro compositor. The plugin remains installed and report
 
 <details>
 <summary>Prepare the NPU on this SteamOS image</summary>
+
+**Standalone trial only.** Skip this section when using `install.sh`. The installer manages a separate entry for either NPU option and preserves the original boot configuration. Remove both managed options before using the standalone helper to change or restore the default entry.
 
 The tested 7840U has a Phoenix accelerator with PCI ID `1022:1502`. This image already supplies AMD firmware, the `amdxdna` driver and user access to the accelerator. Its default `amd_iommu=off` boot argument prevents the driver from binding.
 

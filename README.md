@@ -53,7 +53,7 @@ Use <kbd>↑</kbd> / <kbd>↓</kbd> to move, <kbd>Enter</kbd> or <kbd>Space</kbd
 > [!IMPORTANT]
 > Review the checkboxes before applying. On a fresh install, the six **Recommended** fixes start checked. Later runs preselect detected fixes. Apply installs or refreshes checked fixes and removes previously installed, utility-managed fixes you uncheck.
 
-**4. Return to Gaming Mode.** Reboot first if you installed Audio. The controller briefly reconnects when Gyro Controls or Controller Buttons are installed.
+**4. Return to Gaming Mode.** Reboot first if you installed Audio or changed either NPU option. The controller briefly reconnects when Gyro Controls or Controller Buttons are installed.
 
 ## Gaming Mode controls
 
@@ -112,7 +112,8 @@ These start unchecked on a fresh install. The installer detects existing Decky a
 | **Decky Loader** | Adds the Decky plugin menu to Quick Access. |
 | **CSS Loader** | Adds the Decky plugin for Gaming Mode themes. Requires Decky Loader. |
 | **Obsidian OLED Theme** | Sets Home, Recent Games, Library, Settings, and Quick Access backgrounds to black. Selects both CSS Loader and Decky Loader. |
-| **NPU Scaling** · Experimental | Adds Nearest and NPU-assisted FSR 1 for 720p SDR games. Requires Decky Loader and NPU boot preparation. |
+| **NPU Autosuspend** | Lets the Phoenix NPU sleep between workloads. Works on its own or alongside NPU Scaling. Reboot after applying. |
+| **NPU Scaling** · Experimental | Adds Nearest and NPU-assisted FSR 1 for 720p SDR games. Currently offers little practical benefit over stock GPU scaling. Requires Decky Loader and a reboot. |
 
 <details>
 <summary><strong>Set the hostname or show Restart Steam in the Power menu</strong></summary>
@@ -175,15 +176,41 @@ To hand management back, leave Decky checked, choose **Keep external**, and appl
 </details>
 
 <details>
+<summary><strong>NPU Autosuspend, boot recovery and status checks</strong></summary>
+
+Select **Optional → NPU Autosuspend**, choose **Apply selection** and reboot. Tested on SteamOS 3.9.10 with the 7840U Phoenix accelerator (`1022:1502`). Autosuspend alone needs no Decky, Podman or downloads.
+
+SteamOS on this model ships with `amd_iommu=off`, which prevents the AMD XDNA driver from binding. The installer prepares a separate **SteamOS (Air 1S NPU)** entry without that argument and lets the driver manage power with `power/control=auto`. After a workload ends, the NPU can enter **D3hot** while the handheld stays awake. The battery benefit was small in our idle test, about 0.1 W between active and suspended runs, within normal variation.
+
+**Using both options** also lets the scaler release its hardware context after 10 seconds without a frame request. The NPU can then sleep after the driver's idle delay, about five more seconds on the tested kernel. The worker accepts new connections when scaling resumes. The first frames may use the normal full-screen fallback while the NPU wakes.
+
+**Check after reboot.** Leave the scaler idle for about 20 seconds, then run these commands in Konsole. Look for `auto`, `suspended` and `D3hot`. Repeat to see the suspended time increase.
+
+```bash
+for npu in /sys/bus/pci/drivers/amdxdna/????:??:??.?; do
+    grep -H . "$npu"/power/{control,runtime_status,runtime_suspended_time} "$npu/power_state"
+done
+sudo journalctl -b -u ayaneo-air1s-npu.service
+```
+
+**After a SteamOS update**, the preserved service checks the running image and prepares its next boot using that image's kernel and initrd. If the update reset the boot arguments, reboot once more. The service never reboots the handheld itself.
+
+**Recovery.** The original SteamOS and recovery entries remain available. GRUB consumes the NPU selection before booting. If startup fails before the service runs, the next normal start uses SteamOS's original entry. The helper refuses to overwrite an unfamiliar or edited `custom.cfg`, conflicting boot options or an unsupported menu layout.
+
+</details>
+
+<details>
 <summary><strong>NPU Scaling setup, controls and removal</strong></summary>
 
-**Before selecting NPU Scaling**, prepare the Phoenix accelerator on the 7840U. The tested SteamOS image ships Gamescope `3.16.30.2-2`. If you already enabled direct NPU commands for the scaler trial, skip this step. On a fresh installation, boot once with `amd_iommu=off` removed from the default GRUB entry for that boot. In Desktop Mode run `sudo python3 experiments/npu-scaler/npu-boot.py enable` from the clone. The helper saves the original configuration for the current SteamOS image. [Boot preparation and restoration](experiments/npu-scaler/README.md#prepare-the-npu-on-this-steamos-image)
+**For everyday play, use Steam’s stock GPU scaling.** The NPU scaler needs more work to finish frames consistently before presentation. When it misses a frame, Gamescope stretches that frame to fill the screen, so detail can vary from frame to frame. [Castlevania frame-pacing results](experiments/npu-scaler/README.md)
+
+**Select Experimental → NPU Scaling** on the 7840U with Gamescope `3.16.30.2-2`. The installer selects Decky and prepares the boot entry with `amdxdna.force_cmdlist=0` for direct commands. **NPU Autosuspend** remains optional. Skip the standalone trial's manual GRUB instructions.
 
 **Apply NPU Scaling in Desktop Mode.** The first build needs internet, Podman and space for the compiler and Gamescope SDK images. Subsequent runs reuse the prepared bundle. To use a build made on another computer, load its runtime image into the deck user’s Podman storage and run `AIR1S_NPU_BUNDLE=/path/to/built-bundle bash install.sh`. [Build instructions](experiments/npu-scaler/README.md#build-the-trial-and-copy-it-to-the-handheld)
 
-Return to Gaming Mode, launch a 1280×720 SDR game on the built-in 1080p display, and open **Quick Access → Decky → Air 1S NPU Scaler**. The slider offers **Steam**, **Nearest** and **FSR 1**. A late NPU result falls back to a full-screen stretch of the current frame.
+Reboot into Gaming Mode, launch a 1280×720 SDR game on the built-in 1080p display, and open **Quick Access → Decky → Air 1S NPU Scaler**. The slider offers **Steam**, **Nearest** and **FSR 1**. A late NPU result falls back to a full-screen stretch of the current frame.
 
-The installer’s session launcher persists across reboots and starts stock Gamescope if its package version changes or the accelerator is unavailable. Recheck the boot settings after a SteamOS update. To remove the scaler, uncheck **NPU Scaling**, apply and re-enter Gaming Mode. This removes the scaler plugin, managed bundle and launcher. The separately prepared NPU boot settings and Podman images remain available. To undo the boot change, run `sudo python3 experiments/npu-scaler/npu-boot.py restore` on the matching image and reboot.
+The installer’s session launcher persists across reboots and starts stock Gamescope if its package version changes or the accelerator is unavailable. To remove the scaler, uncheck **NPU Scaling**, apply and reboot. This removes the plugin, managed bundle and launcher. Podman images remain available. If Autosuspend stays selected, the installer keeps the NPU entry and drops the direct-command option it added.
 
 </details>
 
@@ -241,6 +268,8 @@ Uninstalling a fix removes its boot services, rebuild timers, update rules and p
 
 Reboot after removing Audio to clear the running speaker route. The installer keeps your original firmware download and leaves pre-existing or untracked firmware under `/usr/lib/firmware/` in place. Removing Hostname restores the previous name if the current name is still `air1s`. Older installer versions did not save the previous name, so those installations use `steamdeck` as the fallback.
 
+Uncheck either NPU option independently and reboot. Keeping Scaling retains the boot settings it needs and the driver can still use its own default power policy. Removing both clears the managed entry and service. If you used the older [standalone boot helper](experiments/npu-scaler/README.md#prepare-the-npu-on-this-steamos-image), its settings and backup remain yours to restore separately on the matching image.
+
 After you apply an empty selection, managed fixes start unchecked on later runs. External Decky and CSS Loader installations are detected again.
 
 </details>
@@ -286,6 +315,7 @@ sudo journalctl -b -u ayaneo-air1s-led.service -u ayaneo-air1s-led-rebuild.servi
 | Hostname | Updates `/etc/hostname` through systemd's `hostnamectl`. |
 | Thrustmaster Wheels | Keeps pinned source and a per-kernel build cache in `/etc/ayaneo-air1s-wheel/`. Installs three modules in the kernel’s `updates/ayaneo-air1s-wheel/` directory, a wheel-specific hidraw access rule, module-loading rules, and a rebuild timer. The worker temporarily unlocks the OS image when needed and restores its read-only setting. |
 | LAVD CPU Scheduler | Uses SteamOS Manager and an autopilot drop-in for the distribution’s `scx.service`. Preserves the drop-in and boot enablement across OS updates. |
+| NPU Autosuspend and NPU Scaling | Share `/etc/ayaneo-air1s-npu/`, `ayaneo-air1s-npu.service` and the update rule `68-ayaneo-air1s-npu.conf`. When needed, the service manages `custom.cfg` and `ayaneo-air1s-npu.env` under `/efi/EFI/steamos/` on the active image. It leaves Valve’s `grub.cfg` intact. |
 | System-level fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
 
 </details>
@@ -307,6 +337,8 @@ For handheld efficiency measurements and the status of features outside the inst
 - **LAVD CPU Scheduler** uses the sched-ext project’s LAVD scheduler and the Linux kernel’s extensible scheduler class. [LAVD upstream](https://github.com/sched-ext/scx/tree/main/scheds/rust/scx_lavd) · [Linux sched_ext](https://docs.kernel.org/scheduler/sched-ext.html)
 - **Thrustmaster Wheels** uses Kimplul and contributors’ force-feedback driver, its HID and USB wheel initializers, and its Steam Deck hidraw access rules. [Pinned hid-tmff2 source](https://github.com/Kimplul/hid-tmff2/tree/de19c2c3a18e9d1d3dc4e89eae13d8413e3353d2) · [Pinned hid-tminit source](https://github.com/Kimplul/hid-tminit/tree/8c4547288a6c182ed4ff131e36f710f11a76c4a9)
 - **Obsidian OLED Theme** builds on EMERALD0874’s MIT-licensed Obsidian v4.2. DeckThemes distributes the theme and maintains CSS Loader, and the Decky Plugin Store distributes the plugin. The Air 1S rules adapt the theme to the tested Steam build. [Obsidian source revision](https://github.com/EMERALD0874/Steam-Deck-Themes/tree/8cd3e3c) · [Obsidian on DeckThemes](https://deckthemes.com/themes/view?themeId=f16cf40d-7ccc-4981-95bf-77b28e8d101e) · [CSS Loader](https://github.com/DeckThemes/SDH-CssLoader) · [Decky Plugin Store](https://plugins.deckbrew.xyz/)
+- **NPU Autosuspend** uses AMD's Linux XDNA driver, Linux PCI runtime power management and GNU GRUB's environment block for the next boot. [AMD XDNA power management](https://github.com/torvalds/linux/blob/master/drivers/accel/amdxdna/amdxdna_pm.c) · [Linux PCI power management](https://docs.kernel.org/power/pci.html) · [GNU GRUB manual](https://www.gnu.org/software/grub/manual/grub/grub.html)
+
 - **Decky Loader and NPU Scaling** use the SteamDeckHomebrew stable installer and plugin tools, Valve’s Gamescope, AMD FidelityFX FSR 1, and the AMD/Xilinx XDNA and XRT stack. [Decky installer](https://github.com/SteamDeckHomebrew/decky-installer) · [Scaler credits and pinned sources](experiments/npu-scaler/README.md#credits)
 - **Battery & Sleep Monitor** uses systemd-logind sleep notifications and Linux power-supply, hwmon and suspend statistics. [systemd sleep inhibitor protocol](https://github.com/systemd/systemd/blob/main/docs/INHIBITOR_LOCKS.md) · [Kernel power statistics](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-power)
 - **Installer and verification** use Python curses for the checklist, pacman and GnuPG for package selection and signatures, and Linux's AMDGPU sensor to check power draw. Podman and the official Rust image provide the build environment for the InputPlumber backport. [Python curses](https://docs.python.org/3/library/curses.html) · [pacman](https://archlinux.org/pacman/) · [GnuPG](https://gnupg.org/) · [AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html) · [Podman](https://podman.io/) · [Official Rust container image](https://hub.docker.com/_/rust)

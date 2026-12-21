@@ -26,6 +26,14 @@ clear_direct_trial() {
         rm -f -- "$direct"
     fi
 }
+stage=no
+if [[ ${1:-} == --stage ]]; then
+    # The next boot supplies IOMMU and direct commands. The session launcher
+    # still requires both the boot option and a working worker before use.
+    stage=yes
+    shift
+    set -- --install "$@"
+fi
 case "${1:-enable}" in
     --update-picker)
         if [[ ! -f $plugin/$marker || ! -s decky/dist/index.js ]] || ! cmp -s decky/main.py "$plugin/main.py"; then
@@ -76,8 +84,12 @@ case "${1:-enable}" in
         cd -- "$2"
         slot=$managed_slot
         drop=$managed_drop
-        # The installer verified the root-only live driver option for this boot.
-        touch "$XDG_RUNTIME_DIR/ayaneo-air1s-npu-direct"
+        if [[ $stage == yes ]]; then
+            rm -f -- "$XDG_RUNTIME_DIR/ayaneo-air1s-npu-direct"
+        else
+            # The installer verified the root-only live driver option for this boot.
+            touch "$XDG_RUNTIME_DIR/ayaneo-air1s-npu-direct"
+        fi
         ;;
     enable)
         [[ ! -f $managed_drop ]] || { echo "Manage this NPU installation with install.sh." >&2; exit 1; }
@@ -103,20 +115,22 @@ if [[ ${1:-enable} == --install && -f $drop && -f $plugin/$marker &&
    cmp -s session-gamescope "$slot/bin/gamescope" && cmp -s gamescope-npu "$slot/libexec/gamescope" &&
    cmp -s decky/dist/index.js "$plugin/dist/index.js" && cmp -s decky/main.py "$plugin/main.py" &&
    cmp -s decky/package.json "$plugin/package.json" && cmp -s decky/plugin.json "$plugin/plugin.json"; then
-    echo "NPU Scaling is installed. Open Quick Access → Decky → Air 1S NPU Scaler."
+    echo "NPU Scaling is installed. Reboot after changing NPU options."
     exit 0
 fi
 
 if systemctl --user is-active --quiet "$unit"; then systemctl --user stop "$unit"; fi
-./start-worker.sh
-for ((n=0; n<50; n++)); do
-    [[ -S $XDG_RUNTIME_DIR/air1s-npu-trial/scaler.sock ]] && break
-    sleep .1
-done
-[[ -S $XDG_RUNTIME_DIR/air1s-npu-trial/scaler.sock ]] || {
-    journalctl --user -u "$unit" -n 12 --no-pager >&2
-    exit 1
-}
+if [[ $stage == no ]]; then
+    ./start-worker.sh
+    for ((n=0; n<50; n++)); do
+        [[ -S $XDG_RUNTIME_DIR/air1s-npu-trial/scaler.sock ]] && break
+        sleep .1
+    done
+    [[ -S $XDG_RUNTIME_DIR/air1s-npu-trial/scaler.sock ]] || {
+        journalctl --user -u "$unit" -n 12 --no-pager >&2
+        exit 1
+    }
+fi
 slot_privilege=(sudo)
 path_setting='Environment="PATH=/run/air1s-npu-trial/%U/bin:/usr/local/bin:/usr/bin"'
 if [[ ${1:-enable} == --install ]]; then
@@ -136,7 +150,11 @@ printf '%s\n' '[Service]' "$path_setting" | "${slot_privilege[@]}" install -D -m
 if [[ ${1:-enable} == --install ]]; then clear_direct_trial; fi
 systemctl --user daemon-reload
 sudo systemctl restart plugin_loader.service
-echo "Select Return to Gaming Mode, then Quick Access > Decky > Air 1S NPU Scaler."
+if [[ $stage == yes ]]; then
+    echo 'NPU Scaling staged. Reboot before opening the Decky scaler.'
+else
+    echo "Select Return to Gaming Mode, then Quick Access > Decky > Air 1S NPU Scaler."
+fi
 echo "Use a 1280x720 SDR game on the 1920x1080 display and choose FSR 1 (NPU-assisted) or NPU Nearest."
 if [[ ${1:-enable} == --install ]]; then
     echo "Uncheck NPU Scaling in install.sh to restore stock session startup."

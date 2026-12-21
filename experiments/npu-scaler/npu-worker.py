@@ -5,6 +5,7 @@ import importlib.util
 import mmap
 import os
 from pathlib import Path
+import select
 import socket
 import stat
 import sys
@@ -22,6 +23,15 @@ input_bytes = 720 * 1280 * 4
 total_bytes = input_bytes + 1080 * 1920 * 4
 
 
+def next_command(connection):
+    # Gamescope holds the socket between games. Return from serve_direct to
+    # release XRT's context and device when no frames have been requested.
+    if os.environ.get("AIR1S_NPU_AUTOSUSPEND") == "1":
+        if not select.select([connection], [], [], 10)[0]:
+            return b""
+    return connection.recv(1)
+
+
 def process_frames(connection, mapped=None, planes=None, device=None):
     direct = planes is not None
     shared = None
@@ -33,7 +43,7 @@ def process_frames(connection, mapped=None, planes=None, device=None):
     dispatch = None
     frames = 0
     try:
-        while command := connection.recv(1):
+        while command := next_command(connection):
             slot = 0
             if direct:
                 if command in (b"A", b"B", b"C"):

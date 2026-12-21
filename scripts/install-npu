@@ -1,18 +1,31 @@
 # SPDX-License-Identifier: GPL-2.0-only
-npu_description='720p to 1080p in Gaming Mode · requires Decky Loader'
+npu_description='Little benefit over stock GPU scaling. Needs more work to finish frames on time. Requires Decky Loader.'
 npu_blocker=
+npu_config=/etc/ayaneo-air1s-npu
+npu_service=ayaneo-air1s-npu.service
+npu_keep=68-ayaneo-air1s-npu.conf
+npu_auto_description='Let the Phoenix NPU sleep when idle. Enables IOMMU on reboot. No Decky required.'
+npu_auto_blocker=
+npu_ready=no
 npu_src="$project/experiments/npu-scaler"
 npu_root="$HOME/.local/share/ayaneo-air1s-npu-scaler"
 npu_plugin="$HOME/homebrew/plugins/air1s-npu-scaler"
 npu_drop="$HOME/.config/systemd/user/gamescope-session.service.d/99-ayaneo-air1s-npu.conf"
 npu_image=docker.io/library/air1s-npu-trial-runtime:local
 
-if [[ $(pacman -Q gamescope 2>/dev/null || :) != 'gamescope 3.16.30.2-2' ]]; then
+if ! grep -Fqx '0x1502' /sys/bus/pci/devices/*/device 2>/dev/null ||
+   ! modinfo amdxdna >/dev/null 2>&1; then
+    npu_auto_blocker='NPU Autosuspend requires a Phoenix NPU and the amdxdna driver.'
+fi
+
+if [[ -n $npu_auto_blocker ]]; then
+    npu_blocker='NPU Scaling requires a Phoenix NPU and the amdxdna driver.'
+elif ! modinfo -p amdxdna 2>/dev/null | grep '^force_cmdlist:' >/dev/null; then
+    npu_blocker='NPU Scaling requires an amdxdna driver with direct command support.'
+elif [[ $(pacman -Q gamescope 2>/dev/null || :) != 'gamescope 3.16.30.2-2' ]]; then
     npu_blocker='NPU Scaling requires the tested Gamescope 3.16.30.2-2 package.'
 elif ! command -v podman >/dev/null; then
     npu_blocker='NPU Scaling requires Podman for the Phoenix NPU worker.'
-elif [[ ! -e /sys/module/amdxdna/parameters/force_cmdlist ]] || ! compgen -G '/sys/bus/pci/drivers/amdxdna/????:??:??.?' >/dev/null; then
-    npu_blocker='Prepare the Phoenix NPU boot settings first. See NPU Scaling in README.md.'
 elif [[ -L $npu_plugin || ( -e $npu_plugin && ! -f $npu_plugin/.air1s-npu-trial ) ]]; then
     npu_blocker='A different plugin occupies the Air 1S NPU Scaler directory.'
 fi
@@ -70,7 +83,7 @@ prepare_npu() (
         install -D -m 0644 -- "$npu_src/$file" "$build/payload/$file"
     done
     chmod 0755 "$build/payload"/{check-npu.sh,start-worker.sh,query-npu,gamescope-npu,session-gamescope}
-    "$build/payload/check-npu.sh"
+    if [[ $npu_ready == yes ]]; then "$build/payload/check-npu.sh"; fi
     "$build/payload/gamescope-npu" --help 2>&1 | grep 'npu-fsr' >/dev/null
     touch "$build/payload/complete"
     if [[ -e $bundle ]]; then
@@ -80,11 +93,59 @@ prepare_npu() (
     printf '%s\n' "$bundle" > "$work/npu-bundle"
 )
 
-check_npu_driver() {
-    if [[ $(sudo -n cat /sys/module/amdxdna/parameters/force_cmdlist) != N ]]; then
-        echo 'Enable direct NPU commands using the boot preparation in README.md, then apply again.' >&2
-        return 1
+npu_boot_changes() {
+    [[ ${refresh[npu_auto]} == ON || ${refresh[npu]} == ON ||
+       ${remove[npu_auto]} == ON || ${remove[npu]} == ON ]]
+}
+
+check_npu_boot() {
+    local args=(check)
+    sudo -v
+    if [[ $npu_selected == ON ]]; then
+        args+=(--scaling)
+        if compgen -G '/sys/bus/pci/drivers/amdxdna/????:??:??.?' >/dev/null &&
+           [[ -e /sys/module/amdxdna/parameters/force_cmdlist ]] &&
+           [[ $(sudo -n cat /sys/module/amdxdna/parameters/force_cmdlist) == N ]]; then
+            npu_ready=yes
+        fi
     fi
+    sudo -n python3 -I "$project/npu/boot.py" "${args[@]}"
+}
+
+configure_npu_boot() {
+    if [[ $npu_auto_selected == OFF && $npu_selected == OFF ]]; then
+        # Older standalone scaler installations did not own a boot service.
+        if [[ -f $npu_config/boot.py ]]; then
+            sudo -n python3 -I "$npu_config/boot.py" remove
+            remove_unit "$npu_service"
+            sudo -n rm -f -- "$keep_dir/$npu_keep" "$npu_config"/{boot.py,autosuspend,scaling}
+            sudo -n rmdir -- "$npu_config"
+            echo 'Removed managed NPU boot settings. Reboot to use the original entry.'
+        fi
+        return
+    fi
+    sudo -n install -D -m 0644 -- "$project/npu/boot.py" "$npu_config/boot.py"
+    sudo -n install -m 0644 -- "$project/systemd/$npu_service" "$units/"
+    sudo -n install -D -m 0644 -- "$project/config/$npu_keep" "$keep_dir/$npu_keep"
+    if [[ $npu_auto_selected == ON ]]; then
+        sudo -n touch "$npu_config/autosuspend"
+    else
+        sudo -n rm -f -- "$npu_config/autosuspend"
+    fi
+    if [[ $npu_selected == ON ]]; then
+        sudo -n touch "$npu_config/scaling"
+    else
+        sudo -n rm -f -- "$npu_config/scaling"
+    fi
+    sudo -n systemctl daemon-reload
+    sudo -n systemctl enable "$npu_service"
+    sudo -n python3 -I "$npu_config/boot.py" apply
+    if [[ $npu_auto_selected == ON ]]; then
+        echo 'NPU Autosuspend enabled.'
+    elif [[ ${remove[npu_auto]} == ON ]]; then
+        echo 'Removed NPU Autosuspend. Retained boot support for Scaling.'
+    fi
+    echo 'Reboot after changing NPU options to apply the new selection.'
 }
 
 install_npu() {
@@ -93,7 +154,9 @@ install_npu() {
     if decky_external && ! systemctl is-active --quiet "$decky_unit"; then
         sudo -n systemctl start "$decky_unit"
     fi
-    bash "$npu_src/trial-qam.sh" --install "$bundle"
+    local mode=--install
+    if [[ $npu_ready != yes ]]; then mode=--stage; fi
+    bash "$npu_src/trial-qam.sh" "$mode" "$bundle"
 }
 
 remove_npu() {
