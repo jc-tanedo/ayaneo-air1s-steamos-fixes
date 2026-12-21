@@ -68,7 +68,7 @@ flock -n 9 || { printf 'Another Air 1S installer is open.\n' >&2; exit 1; }
 
 hostname_description="Set the system hostname to air1s"
 hostname_blocker=
-fixes=(audio tdp battery gyro buttons led hostname wheel lavd decky cssloader obsidian npu_auto npu health)
+fixes=(audio tdp battery gyro buttons led lavd hostname wheel decky cssloader obsidian npu_auto npu health)
 declare -A labels=(
     [audio]='Audio'
     [tdp]='TDP Controls'
@@ -86,7 +86,7 @@ declare -A labels=(
     [npu]='NPU Scaling'
     [health]='Battery & Sleep Monitor'
 )
-declare -A groups=([hostname]=Optional [wheel]=Optional [lavd]=Optional [decky]=Optional [cssloader]=Optional [obsidian]=Optional [npu_auto]=Optional [npu]=Experimental [health]=Debug)
+declare -A groups=([hostname]=Optional [wheel]=Optional [decky]=Optional [cssloader]=Optional [obsidian]=Optional [npu_auto]=Optional [npu]=Experimental [health]=Debug)
 declare -A installed remove refresh
 fresh=1
 [[ ! -d $history ]] || fresh=0
@@ -100,6 +100,8 @@ for fix in "${fixes[@]}"; do
     fi
 done
 if cssloader_present && [[ ! -f $cssloader_receipt ]]; then installed[cssloader]=EXTERNAL; fi
+led_sleep=firmware
+if [[ -f $led_config/dark-sleep ]]; then led_sleep=dark; fi
 decky_mode=$(decky_initial_mode)
 if decky_external; then
     installed[decky]=EXTERNAL
@@ -120,16 +122,17 @@ done
 if [[ ${installed[cssloader]} == EXTERNAL && ${installed[decky]} == OFF ]]; then cssloader_selected=OFF; fi
 [[ $obsidian_selected != ON ]] || cssloader_selected=ON
 if [[ $cssloader_selected == ON || $npu_selected == ON ]]; then decky_selected=ON; fi
+menu_focus=''
 menu_message=''
 while true; do
-    menu_args=(--message "$menu_message")
+    menu_args=(--message "$menu_message" --focus "$menu_focus")
     for fix in "${fixes[@]}"; do
         description="${fix}_description"
         selected_flag="${fix}_selected"
         group=${groups[$fix]:-Recommended}
         menu_args+=(--row "$fix" "${labels[$fix]}" "${!description}" "${!selected_flag}" "${installed[$fix]}" "$group")
     done
-    menu_args+=(--decky-mode "$decky_mode")
+    menu_args+=(--decky-mode "$decky_mode" --led-sleep "$led_sleep")
     # A successful empty selection removes all installed fixes.
     selected=$(python3 "$project/scripts/select-fixes.py" "${menu_args[@]}" 3>&1 1>&2) || {
         menu_result=$?
@@ -141,9 +144,13 @@ while true; do
         printf -v "${fix}_selected" '%s' OFF
     done
     menu_message=
+    menu_focus=
     while IFS= read -r fix; do
         [[ -n $fix ]] || continue
         case $fix in
+            led-sleep-firmware|led-sleep-dark)
+                led_sleep=${fix#led-sleep-}
+                continue ;;
             decky-mode-external|decky-mode-once|decky-mode-stable|decky-mode-prerelease)
                 decky_mode=${fix#decky-mode-}
                 continue ;;
@@ -152,19 +159,24 @@ while true; do
         printf -v "${fix}_selected" '%s' ON
         blocker="${fix}_blocker"
         if [[ -z $menu_message && -n ${!blocker} && ${installed[$fix]} == OFF ]]; then
+            menu_focus=$fix
             menu_message=${!blocker}
         fi
     done <<< "$selected"
     if [[ $npu_selected == ON && $decky_selected != ON ]]; then
+        menu_focus=npu
         menu_message='NPU Scaling requires Decky Loader. Select both to apply.'
     fi
     if [[ $obsidian_selected == ON && $cssloader_selected != ON ]]; then
+        menu_focus=obsidian
         menu_message='Obsidian requires CSS Loader. Select both to apply.'
     fi
     if [[ $cssloader_selected == ON && $decky_selected != ON ]]; then
+        menu_focus=cssloader
         menu_message='CSS Loader requires Decky Loader. Select both to apply.'
     fi
     if [[ $decky_selected == ON && $decky_mode != external && -n $decky_blocker ]]; then
+        menu_focus=decky
         menu_message=$decky_blocker
     fi
     [[ -n $menu_message ]] || break

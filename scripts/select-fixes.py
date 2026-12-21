@@ -20,6 +20,7 @@ class Fix:
     group: str
     external: bool = False
     decky_mode: str = ""
+    led_sleep: str = "firmware"
 
     @property
     def action(self):
@@ -59,23 +60,218 @@ def toggle(row, by_key):
     return f"{verb} · {', '.join(changed)}"
 
 
+DECKY_LABELS = {"external": "Keep external", "once": "Install once", "stable": "Manage stable",
+                "prerelease": "Manage prerelease"}
+
+
+def mode_label(row):
+    if row.key == "led":
+        return "Sleep lights · " + ("Dark when Off" if row.led_sleep == "dark" else "Firmware")
+    if row.key == "decky":
+        return "Updates · " + DECKY_LABELS[row.decky_mode]
+    return ""
+
+
+def focused_help(row):
+    if row.key in ("led", "decky") and not row.selected:
+        return f"{row.description}. Select this fix to change its mode."
+    if row.key == "led":
+        if row.led_sleep == "dark":
+            return "When lights are Off and you sleep on battery, the rings stay dark until wake, even if you plug in."
+        return "During sleep the rings breathe on battery and turn red when charging."
+    if row.key == "decky":
+        return {
+            "external": "Keep Decky installed and manage it outside this installer.",
+            "once": "Install stable once. Future updates and removal are yours.",
+            "stable": "Apply updates Decky to stable. Unchecking Decky on Apply removes it.",
+            "prerelease": "Apply updates Decky on the prerelease channel. Unchecking Decky on Apply removes it.",
+        }[row.decky_mode]
+    return row.description
+
+
 def palette():
+    roles = ("text", "muted", "accent", "positive", "warning", "key")
     if not curses.has_colors():
-        return [curses.A_BOLD] * 4
+        return {(role, active): (curses.A_REVERSE if active != (role == "key") else 0)
+                for role in roles for active in (False, True)}
     curses.start_color()
+    background = curses.COLOR_BLACK
     try:
         curses.use_default_colors()
         background = -1
     except curses.error:
-        background = curses.COLOR_BLACK
-    for index, color in enumerate((curses.COLOR_CYAN, curses.COLOR_GREEN,
-                                   curses.COLOR_YELLOW, curses.COLOR_MAGENTA), 1):
-        curses.init_pair(index, color, background)
-    return [curses.color_pair(index) for index in range(1, 5)]
+        pass
+    rich = curses.COLORS >= 256
+    colors = (253, 248, 117, 115, 222, 153) if rich else (
+        curses.COLOR_WHITE, curses.COLOR_WHITE, curses.COLOR_CYAN, curses.COLOR_GREEN, curses.COLOR_YELLOW, curses.COLOR_CYAN)
+    styles = {}
+    for active in (False, True):
+        for index, (role, fg) in enumerate(zip(roles, colors), 1):
+            pair = index + len(roles) * active if rich else index
+            bg = 24 if role == "key" else 236 if active else background
+            curses.init_pair(pair, fg, bg if rich else background)
+            reverse = not rich and active != (role == "key")
+            styles[role, active] = curses.color_pair(pair) | (curses.A_REVERSE if reverse else 0)
+    return styles
 
 
-def select(screen, rows, message):
-    accent, positive, caution, secondary = palette()
+def render(screen, rows, focus, offset, message, styles):
+    height, width = screen.getmaxyx()
+    margin = 2 if width >= 64 else 1
+    span = width - margin * 2
+    screen.erase()
+    if height < 12 or span < 34:
+        screen.addnstr(0, 0, "Enlarge terminal · Esc to cancel", max(0, width - 1))
+        return offset, False
+
+    def draw(y, x, value, role="text", active=False, bold=False):
+        screen.addnstr(y, margin + x, value, span - x,
+                       styles[role, active] | (curses.A_BOLD if bold else 0))
+
+    selected = sum(r.selected for r in rows)
+    adds = sum(r.selected and not r.installed for r in rows)
+    removes = sum(r.action == "Remove" for r in rows)
+    counts = f"{selected} selected"
+    if adds or removes:
+        counts += f"  +{adds} −{removes}"
+    title = "AYANEO Air 1S"
+    if span >= 58:
+        title += "  /  SteamOS fixes"
+    draw(0, 0, title, "positive", bold=True)
+    draw(0, span - len(counts), counts, "muted")
+    draw(1, 0, "─" * span, "muted")
+
+    apply = len(rows)
+    action_focus = focus >= apply
+    action_keys = ("Enter/Space", "Activate") if action_focus else ("Tab", "Focus actions")
+    keys_width = len(action_keys[0]) + len(action_keys[1]) + len("   Esc Cancel ")
+    stacked = span < 38 + keys_width
+    action_help = ""
+    if action_focus:
+        action_help = ("Apply checked fixes and pending removals." if focus == apply else
+                       "Clear all checkboxes. Choose Apply to uninstall.")
+    footer_help = textwrap.wrap(action_help, span)
+    available = height - 2 - (2 + int(stacked) + len(footer_help))
+    inline = span >= 74
+    name_x = 5
+    detail_x = max(32, span // 3)
+    status_x = span - 10
+    blocks = []
+    hint_start = 0
+    for i, row in enumerate(rows):
+        active = i == focus
+        mode = mode_label(row)
+        # Each list line holds its text runs. Keep the whole focused block in view.
+        line = [(0, "›" if active else " ", "accent", True),
+                (1, "[x]" if row.selected else "[ ]", "positive" if row.selected else "muted", False),
+                (name_x, row.name, "text", active)]
+        status_role = {"Remove": "warning", "Install": "positive"}.get(row.action, "muted")
+        if span >= 40:
+            line.append((status_x, row.action, status_role, False))
+        elif active:
+            # Pending changes also get their full label in the expanded row.
+            line.append((span - 2, {"Remove": "−", "Install": "+", "Installed": "✓"}.get(row.action, "·"),
+                         status_role, False))
+        block = [line]
+        if mode:
+            x = detail_x if inline else (name_x if span >= 48 else 2)
+            role = "accent" if row.selected else "muted"
+            parts = textwrap.wrap(mode, span - x - 4)
+            field = [(x, "← →", "key" if row.selected else "muted", True),
+                     (x + 4, parts[0], role, True)]
+            if inline:
+                line.extend(field)
+            else:
+                block.append(field)
+                for part in parts[1:]:
+                    block.append([(x + 4, part, role, True)])
+        elif inline and not active:
+            text = textwrap.shorten(row.description, width=status_x - detail_x - 2, placeholder="…")
+            line.append((detail_x, text, "muted", False))
+        if active:
+            explanation = message or focused_help(row)
+            if span < 40 and row.action not in ("Installed", "Available"):
+                explanation = f"{row.action} · {explanation}"
+            indent = name_x if span >= 48 else 2
+            for part in textwrap.wrap(explanation, span - indent):
+                block.append([(indent, part, "warning" if message else "text", False)])
+            hint_start = len(block)
+            compact = span < 48
+            hints = [("Space/↵" if compact else "Space/Enter", "Toggle"), ("↑↓", "Move")]
+            if mode and row.selected:
+                hints.insert(0, ("←→", "Mode") if compact else ("← →", "Change mode"))
+            hint_line = []
+            x = indent
+            for key, label in hints:
+                if hint_line and x + len(key) + len(label) + 1 > span:
+                    block.append(hint_line)
+                    hint_line = []
+                    x = indent
+                hint_line.append((x, key, "key", True))
+                hint_line.append((x + len(key) + 1, label, "text", False))
+                x += len(key) + len(label) + (3 if compact else 4)
+            block.append(hint_line)
+        blocks.append(block)
+
+    groups = sum(i == 0 or row.group != rows[i - 1].group for i, row in enumerate(rows))
+    needed = sum(map(len, blocks)) + groups
+    gap_groups = available >= needed + groups - 1
+    gap_rows = available >= needed + len(rows) - 1
+    used_gaps = len(rows) - 1 if gap_rows else (groups - 1 if gap_groups else 0)
+    spare = available - needed - used_gaps
+    heading_gaps = spare >= groups
+    if not action_focus and spare > (groups if heading_gaps else 0):
+        blocks[focus].insert(hint_start, [])
+    lines = []
+    first = last = 0
+    for i, (row, block) in enumerate(zip(rows, blocks)):
+        group = i == 0 or row.group != rows[i - 1].group
+        if i and (gap_rows or (group and gap_groups)):
+            lines.append((False, []))
+        if group:
+            label = row.group.upper()
+            lines.append((False, [(0, label, "positive", True),
+                                  (len(label) + 2, "─" * (span - len(label) - 2), "muted", False)]))
+        if group and heading_gaps:
+            lines.append((False, []))
+        if i == focus:
+            first, last = len(lines), len(lines) + len(block)
+        lines.extend((i == focus, line) for line in block)
+
+    if not action_focus:
+        offset = min(first, max(offset, last - available))
+    offset = max(0, min(offset, len(lines) - available))
+    visible = lines[offset:offset + available]
+    for y, (active, runs) in enumerate(visible, 2):
+        if active:
+            draw(y, 0, " " * span, active=True)
+        for x, value, role, bold in runs:
+            draw(y, x, value, role, active, bold)
+    if offset:
+        screen.addstr(2, width - 1, "↑", styles["accent", False])
+    if offset + available < len(lines):
+        screen.addstr(1 + len(visible), width - 1, "↓", styles["accent", False])
+
+    y = 2 + len(visible)
+    draw(y, 0, "─" * span, "muted")
+    y += 1
+    draw(y, 0, "[ Apply selection ]", "positive", focus == apply, True)
+    draw(y, min(21, span - len("[Uninstall all]")), "[Uninstall all]", "warning", focus == apply + 1, True)
+    if stacked:
+        y += 1
+    x = 0 if stacked else span - keys_width
+    for key, label in (action_keys, ("Esc", "Cancel")):
+        draw(y, x, key, "key", bold=True)
+        draw(y, x + len(key) + 1, label, "muted")
+        x += len(key) + len(label) + 4
+    for part in footer_help:
+        y += 1
+        draw(y, 0, part, "text")
+    return offset, True
+
+
+def select(screen, rows, message, initial_focus=""):
+    styles = palette()
     try:
         curses.curs_set(0)
     except curses.error:
@@ -83,126 +279,18 @@ def select(screen, rows, message):
     screen.keypad(True)
     apply, clear = len(rows), len(rows) + 1
     by_key = {row.key: row for row in rows}
-    focus = offset = 0
+    focus = next((i for i, row in enumerate(rows) if row.key == initial_focus), 0)
+    offset = 0
     while True:
-        height, width = screen.getmaxyx()
-        left = 2 if width >= 64 else 1
-        span = width - 2 * left
-        top = 0
-        footer = height - 1
-        screen.erase()
-
-        def draw(y, x, label, style=0):
-            if 0 <= y < height and 0 <= x < span:
-                screen.addnstr(y, left + x, label, span - x, style)
-
-        usable = height >= 12 and span >= 34
-        if not usable:
-            screen.addnstr(0, 0, "Enlarge terminal · Esc to cancel", max(0, width - 1))
-        else:
-            draw(top, 0, "◆  AYANEO", accent | curses.A_BOLD)
-            draw(top, 11, "/  Air 1S", curses.A_BOLD)
-            draw(top, span - 13, "SteamOS fixes", curses.A_DIM)
-            draw(top + 1, 0, "─" * span, accent)
-            # Reserve the actions first. The list and its padding scroll together.
-            actions_y = footer - (2 if height >= 34 else 1)
-            summary_y = actions_y - (2 if height >= 34 else 1)
-            detail_y = summary_y - 1
-            list_end = detail_y - int(height >= 34)
-            start = top + (3 if height >= 34 else 2)
-            notice = textwrap.wrap(message, span)
-            notice = notice[:max(0, list_end - start - 3)]
-            for i, line in enumerate(notice):
-                draw(start + i, 0, line, caution)
-            if notice:
-                start += len(notice)
-            visible = list_end - start
-
-            lines = []
-            positions = []
-            scroll_starts = []
-            groups = sum(i == 0 or row.group != rows[i - 1].group
-                         for i, row in enumerate(rows))
-            base = len(rows) + groups
-            group_gaps = visible >= base + groups - 1
-            spaced_rows = visible >= base + len(rows) - 1
-            heading_gaps = visible >= base + len(rows) - 1 + groups
-            for index, row in enumerate(rows):
-                new_group = index == 0 or row.group != rows[index - 1].group
-                if index and (spaced_rows or (group_gaps and new_group)):
-                    lines.append(None)
-                scroll_starts.append(len(lines))
-                if new_group:
-                    lines.append(row.group)
-                    if heading_gaps:
-                        lines.append(None)
-                positions.append(len(lines))
-                lines.append(index)
-
-            if focus < apply:
-                offset = max(0, min(offset, scroll_starts[focus]), positions[focus] - visible + 1)
-            offset = min(offset, max(0, len(lines) - visible))
-            for y, item in enumerate(lines[offset:offset + visible], start):
-                if item is None:
-                    continue
-                if isinstance(item, str):
-                    draw(y, 0, item.upper(), secondary | curses.A_BOLD)
-                    draw(y, len(item) + 2, "─" * (span - len(item) - 2), curses.A_DIM)
-                    continue
-                row = rows[item]
-                style = curses.A_REVERSE if focus == item else 0
-                draw(y, 0, " " * span, style)
-                inset = 2 if span >= 48 else 0
-                draw(y, inset, "▸" if focus == item else " ", style | accent)
-                draw(y, inset + 2, "☑" if row.selected else "☐", style | (positive if row.selected else 0))
-                draw(y, inset + 5, row.name, style | curses.A_BOLD)
-                if span >= 85:
-                    draw(y, 31, row.description[:span - 45], style | curses.A_DIM)
-                status_color = {"Remove": caution, "Install": positive, "Installed": accent}
-                if span >= 39:
-                    draw(y, span - 11, row.action, style | status_color.get(row.action, 0))
-                else:
-                    glyph = {"Remove": "−", "Install": "+", "Installed": "✓", "Available": "·", "External": "E", "Keep": "=", "Manage": "+", "Release": "="}
-                    draw(y, span - 3, glyph[row.action], style | status_color.get(row.action, 0))
-
-            if offset:
-                draw(start, span - 1, "↑", accent)
-            if offset + visible < len(lines):
-                draw(list_end - 1, span - 1, "↓", accent)
-
-            if focus < apply:
-                row = rows[focus]
-                detail = row.description if span >= 39 else f"{row.action} · {row.description}"
-                if row.key == "decky" and row.selected:
-                    label = {"external": "Keep external", "once": "Install once", "stable": "Manage stable", "prerelease": "Manage prerelease"}
-                    detail = f"← →  {label[row.decky_mode]} · change mode"
-            elif focus == apply:
-                detail = "Apply installs, refreshes and removals."
-            else:
-                detail = "Clear all checkboxes. Apply to remove."
-            draw(detail_y, 0, detail, curses.A_DIM)
-            adding = sum(r.selected and not r.installed for r in rows)
-            removing = sum(r.action == "Remove" for r in rows)
-            draw(summary_y, 0, f"{sum(r.selected for r in rows)} selected", curses.A_BOLD)
-            draw(summary_y, 15 if span >= 48 else 12, f"+{adding} install", positive)
-            draw(summary_y, 29 if span >= 48 else 24, f"−{removing} remove", caution)
-            pad = " " if span >= 42 else ""
-            clear_x = 25 if span >= 48 else span - len(f"▏{pad}Uninstall all{pad}▕")
-            for index, x, label, color in ((apply, 0, "Apply selection", accent),
-                                           (clear, clear_x, "Uninstall all", caution)):
-                style = curses.A_REVERSE | curses.A_BOLD if index == focus else curses.A_BOLD
-                draw(actions_y, x, f"▏{pad}{label}{pad}▕", color | style)
-            hint = "↑↓ Move   Tab Actions   Enter/Space Select   Esc Cancel"
-            if span < len(hint):
-                hint = "↑↓/Tab Move · ↵/Space Act · Esc"
-            draw(footer, 0, hint, curses.A_DIM)
-
+        offset, usable = render(screen, rows, focus, offset, message, styles)
         screen.refresh()
         key = screen.getch()
         if key in (27, ord("q")):
             return None
         if not usable:
             continue
+        if key != curses.KEY_RESIZE:
+            message = ""
         if key in (curses.KEY_UP, ord("k")):
             focus = (focus - 1) % (clear + 1)
         elif key in (curses.KEY_DOWN, ord("j")):
@@ -212,19 +300,22 @@ def select(screen, rows, message):
         elif key == curses.KEY_BTAB:
             focus = {apply: 0, clear: apply}.get(focus, clear)
         elif (key in (curses.KEY_LEFT, curses.KEY_RIGHT, ord("h"), ord("l"))
+              and focus < apply and rows[focus].key == "led" and rows[focus].selected):
+            row = rows[focus]
+            row.led_sleep = "dark" if row.led_sleep == "firmware" else "firmware"
+        elif (key in (curses.KEY_LEFT, curses.KEY_RIGHT, ord("h"), ord("l"))
               and focus < apply and rows[focus].key == "decky" and rows[focus].selected):
             row = rows[focus]
             modes = ["external", "stable", "prerelease"] if row.installed else ["once", "stable", "prerelease"]
             step = -1 if key in (curses.KEY_LEFT, ord("h")) else 1
             row.decky_mode = modes[(modes.index(row.decky_mode) + step) % len(modes)]
-            message = ("Keep Decky installed. The installer will stop managing it." if row.decky_mode == "external"
-                       else "Install stable once. Future updates and removal are yours." if row.decky_mode == "once"
-                       else "Manage Decky on Apply. Future unchecking or Uninstall all will remove it.")
         elif key in (curses.KEY_LEFT, curses.KEY_RIGHT) and focus >= apply:
             focus = clear if focus == apply else apply
         elif key in (curses.KEY_ENTER, 10, 13, ord(" ")):
             if focus == apply:
                 chosen = [row.key for row in rows if row.selected]
+                if "led" in chosen:
+                    chosen.append("led-sleep-" + by_key["led"].led_sleep)
                 if "decky" in chosen:
                     chosen.append("decky-mode-" + by_key["decky"].decky_mode)
                 return chosen
@@ -239,17 +330,21 @@ def select(screen, rows, message):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--focus", default="")
     parser.add_argument("--message", default="")
+    parser.add_argument("--led-sleep", choices=("firmware", "dark"), default="firmware")
     parser.add_argument("--decky-mode", choices=("external", "once", "stable", "prerelease"))
     parser.add_argument("--row", action="append", nargs=6, required=True)
     args = parser.parse_args()
     rows = [Fix(key, name, desc, chosen == "ON", present in ("ON", "EXTERNAL"), group, present == "EXTERNAL")
             for key, name, desc, chosen, present, group in args.row]
     for row in rows:
+        if row.key == "led":
+            row.led_sleep = args.led_sleep
         if row.key == "decky":
             row.decky_mode = args.decky_mode or ("external" if row.external else "stable")
     try:
-        chosen = curses.wrapper(select, rows, args.message)
+        chosen = curses.wrapper(select, rows, args.message, args.focus)
     except KeyboardInterrupt:
         return 1
     except curses.error as error:

@@ -6,6 +6,7 @@ bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 kernel=$(uname -r)
 module="$bundle/ayaneo-leds-$kernel.ko"
 device=/sys/class/leds/go_s:rgb:joystick_rings
+parameter=/sys/module/ayaneo_leds/parameters/dark_sleep
 service=ayaneo-air1s-led.service
 
 [[ $(cat /sys/class/dmi/id/board_vendor) == AYANEO &&
@@ -17,7 +18,16 @@ compatible() {
     [[ -r $module ]] || return 1
     name=$(modinfo -F name "$module" 2>/dev/null) || return 1
     version=$(modinfo -F vermagic "$module" 2>/dev/null) || return 1
-    [[ $name == ayaneo_leds && ${version%% *} == "$kernel" ]]
+    [[ $name == ayaneo_leds && ${version%% *} == "$kernel" ]] &&
+        modinfo -p "$module" | grep -q '^dark_sleep:'
+}
+
+legacy_loaded() {
+    [[ -r $device/charging_priority && -r /sys/module/ayaneo_leds/version ]] || return 1
+    case $(cat /sys/module/ayaneo_leds/version) in
+        0.2.1-air1s-charge|0.2.2-air1s-sleep-trial|0.2.3-air1s-handoff-trial) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 other_led_driver() {
@@ -25,27 +35,53 @@ other_led_driver() {
        -d /sys/module/ayaneo_platform || -d /sys/module/ayaneo_leds ]]
 }
 
+apply_sleep() {
+    local desired=N
+    if [[ -f $bundle/dark-sleep ]]; then desired=Y; fi
+    printf '%s\n' "$desired" > "$parameter"
+    [[ $(cat "$parameter") == "$desired" ]]
+}
+
 case ${1:-} in
     check)
-        [[ -r $device/charging_priority ]] || { ! other_led_driver && compatible; }
+        [[ -r $parameter && -r $device/charging_priority ]] ||
+            { { legacy_loaded || ! other_led_driver; } && compatible; }
         ;;
     load)
         "$0" check
-        if [[ ! -r $device/charging_priority ]]; then
+        if [[ ! -r $parameter ]]; then
             modprobe led-class-multicolor
-            insmod "$module"
+            if legacy_loaded; then
+                # A busy old driver can keep serving Steam until the next reboot.
+                if ! rmmod ayaneo_leds; then
+                    echo 'Joystick LED driver is in use. Reboot to apply the sleep preference.' >&2
+                elif ! insmod "$module"; then
+                    # Keep the installed lighting service usable if the live swap fails.
+                    insmod "$module.previous"
+                fi
+            else
+                insmod "$module"
+            fi
         fi
+        if [[ -r $parameter ]]; then apply_sleep; fi
         udevadm trigger --action=change --settle --subsystem-match=leds --sysname-match="${device##*/}"
+        ;;
+    apply-sleep)
+        apply_sleep
         ;;
     recover)
         systemctl is-enabled --quiet "$service" || exit 0
-        if [[ -r $device/charging_priority ]]; then
+        if [[ -r $parameter && -r $device/charging_priority ]]; then
             if ! systemctl is-active --quiet "$service"; then
                 systemctl start "$service"
             fi
             exit 0
         fi
-        if other_led_driver; then
+        if legacy_loaded && systemctl is-active --quiet "$service"; then
+            # Apply retries a deferred upgrade. Leave a working service alone between runs.
+            exit 0
+        fi
+        if ! legacy_loaded && other_led_driver; then
             printf 'An existing joystick LED driver took precedence.\n'
             exit 0
         fi
@@ -53,10 +89,10 @@ case ${1:-} in
             "$bundle/build-module" "$module" "$bundle/driver" rgb
             compatible
         fi
-        systemctl start "$service"
+        systemctl restart "$service"
         ;;
     *)
-        printf 'Usage: %s check|load|recover\n' "${0##*/}" >&2
+        printf 'Usage: %s check|load|apply-sleep|recover\n' "${0##*/}" >&2
         exit 2
         ;;
 esac

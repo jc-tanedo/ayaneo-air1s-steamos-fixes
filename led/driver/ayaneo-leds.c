@@ -70,6 +70,10 @@
 #define AYANEO_LED_CHARGE_CHECK_MS	1000
 #define AYANEO_LED_CHARGE_RED		72
 
+static bool dark_sleep;
+module_param(dark_sleep, bool, 0644);
+MODULE_PARM_DESC(dark_sleep, "Keep disabled joystick rings off when entering sleep on battery");
+
 #define AYANEO_LED_SIDES		2
 #define AYANEO_LED_ZONES		4
 
@@ -230,20 +234,27 @@ static const u8 ayaneo_led_zones[] = { 3, 6, 9, 12 };
  * The ACPI battery can report Charging even with charge inhibited and zero
  * power. Check the charge behaviour and actual power before taking priority.
  */
-static bool ayaneo_leds_is_charging(void)
+static int ayaneo_leds_ac_online(void)
 {
-	struct power_supply *ac, *battery;
+	struct power_supply *ac;
 	union power_supply_propval value;
-	bool charging = false;
-	bool online;
+	int ret;
 
 	ac = power_supply_get_by_name("ACAD");
 	if (!ac)
-		return false;
-	online = !power_supply_get_property(ac, POWER_SUPPLY_PROP_ONLINE, &value) &&
-		 value.intval;
+		return -ENODEV;
+	ret = power_supply_get_property(ac, POWER_SUPPLY_PROP_ONLINE, &value);
 	power_supply_put(ac);
-	if (!online)
+	return ret ? ret : !!value.intval;
+}
+
+static bool ayaneo_leds_is_charging(void)
+{
+	struct power_supply *battery;
+	union power_supply_propval value;
+	bool charging = false;
+
+	if (ayaneo_leds_ac_online() != 1)
 		return false;
 
 	battery = power_supply_get_by_name("BAT0");
@@ -700,11 +711,7 @@ static int ayaneo_leds_probe(struct platform_device *pdev)
 	return 0;
 }
 
-/*
- * Let the EC show its own sleep and charging indication. Writes that arrive
- * while parked (a trigger, a queued sysfs write) only update the colours
- * restored on resume. An EC error must not abort the system suspend.
- */
+/* Firmware owns sleep indications unless a battery suspend should stay dark. */
 static int ayaneo_leds_suspend(struct device *dev)
 {
 	struct ayaneo_leds_data *data = dev_get_drvdata(dev);
@@ -713,6 +720,18 @@ static int ayaneo_leds_suspend(struct device *dev)
 	guard(mutex)(&data->lock);
 	data->parked = true;
 	data->hw_valid = false;
+	if (READ_ONCE(dark_sleep) && data->active && !data->enabled &&
+	    ayaneo_leds_ac_online() == 0) {
+		ret = ayaneo_led_hold(data);
+		if (!ret)
+			ret = ayaneo_led_enable(AYANEO_LED_ENABLE_OFF);
+		if (!ret) {
+			/* Give the ring controller time to latch Off before sleep. */
+			msleep(100);
+			return 0;
+		}
+		dev_warn(dev, "could not hold the rings off: %d\n", ret);
+	}
 	ret = ayaneo_led_release(data);
 	if (ret)
 		dev_warn(dev, "could not hand the rings back to the EC: %d\n", ret);
@@ -727,6 +746,9 @@ static int ayaneo_leds_resume(struct device *dev)
 
 	guard(mutex)(&data->lock);
 	data->parked = false;
+	/* The controller can change ownership while the host is asleep. */
+	data->held = false;
+	data->hw_valid = false;
 	data->charging = charging;
 	if (!data->active)
 		return 0;
@@ -784,7 +806,7 @@ MODULE_DEVICE_TABLE(dmi, dmi_table);
 module_init(ayaneo_leds_init);
 module_exit(ayaneo_leds_exit);
 
-MODULE_VERSION("0.2.1-air1s-charge");
+MODULE_VERSION("0.3.0-air1s-charge");
 MODULE_AUTHOR("Tiago Silva");
 MODULE_DESCRIPTION("Ayaneo joystick ring RGB LEDs (legacy EC)");
 MODULE_LICENSE("GPL");

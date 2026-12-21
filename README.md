@@ -46,18 +46,18 @@ The installer verifies SHA-256 `d29703932b73a6588c131ea20d0f2d2cf76221018aa17998
 bash install.sh
 ```
 
-The checklist uses the full terminal. Wider windows show descriptions beside the options.
+Each focused fix shows its description and keyboard controls. **Joystick Lights** and **Decky Loader** show their current mode beside the name, or underneath it in narrow windows. With the fix checked, use <kbd>←</kbd> / <kbd>→</kbd> to change its mode.
 
 Use <kbd>↑</kbd> / <kbd>↓</kbd> to move, <kbd>Enter</kbd> or <kbd>Space</kbd> to toggle, and <kbd>Tab</kbd> to reach **Apply selection**. <kbd>Esc</kbd> cancels.
 
 > [!IMPORTANT]
-> Review the checkboxes before applying. On a fresh install, the six **Recommended** fixes start checked. Later runs preselect detected fixes. Apply installs or refreshes checked fixes and removes previously installed, utility-managed fixes you uncheck.
+> Review the checkboxes before applying. On a fresh install, the seven **Recommended** fixes start checked. Later runs preselect detected fixes. Apply installs or refreshes checked fixes and removes previously installed, utility-managed fixes you uncheck.
 
 **4. Return to Gaming Mode.** Reboot first if you installed Audio or changed either NPU option. The controller briefly reconnects when Gyro Controls or Controller Buttons are installed.
 
 ## Gaming Mode controls
 
-These are the six **Recommended** fixes.
+These are the seven **Recommended** fixes.
 
 | Fix | Where to use it |
 | --- | --- |
@@ -67,6 +67,7 @@ These are the six **Recommended** fixes.
 | **Gyro Controls** | Open a game’s **controller icon → Edit Layout → Gyro** and select **Gyro to Mouse**. |
 | **Controller Buttons** | The AYANEO button opens Steam. Map the extra left and right top buttons as **L4** and **R4** under **Edit Layout → Buttons → Back Grips**. |
 | **Joystick Lights** | **Settings → Customization → Joystick Lights** sets ring color and brightness. Active charging turns both rings red. |
+| **LAVD CPU Scheduler** | Uses SteamOS’s native scheduler selection to run `scx_lavd` in autopilot mode. |
 
 <details>
 <summary><strong>Battery charging thresholds during use and sleep</strong></summary>
@@ -92,11 +93,25 @@ On affected InputPlumber versions, the gyro installer builds the backport in a P
 </details>
 
 <details>
-<summary><strong>Joystick lighting during charging and after reboot</strong></summary>
+<summary><strong>Joystick lighting during charging, sleep and after reboot</strong></summary>
 
-Open **Steam → Settings → Customization → Joystick Lights** in Gaming Mode to set a solid color, brightness, or on/off for both rings. The rings turn red during active charging and return to your selected settings when charging pauses or stops, including at your charge limit.
+Open **Steam → Settings → Customization → Joystick Lights** in Gaming Mode to set a solid color, brightness, or on/off for both rings. While awake, the rings turn red during active charging and return to your selected settings when charging pauses or stops, including at your charge limit.
+
+To change sleep behavior, leave **Joystick Lights** checked in the installer, highlight it, press <kbd>←</kbd> or <kbd>→</kbd>, then choose **Apply selection**. Later runs show your saved choice.
+
+| Sleep lights | When the Air 1S is asleep |
+| --- | --- |
+| **Firmware** (default) | The rings breathe on battery and turn red when charging. |
+| **Dark when Off** | If Joystick Lights is **Off** in Gaming Mode and you go to sleep unplugged, both rings stay dark until wake, even if you plug in. Going to sleep already plugged in or with the lights enabled uses the firmware behavior. |
 
 The installer remembers your lighting settings across reboots. After a SteamOS update, it loads a matching driver or rebuilds from Valve's signed kernel headers when those headers are available. If the menu is missing after a rebuild, re-enter Gaming Mode to refresh it.
+
+</details>
+
+<details>
+<summary><strong>Enable LAVD and verify the active scheduler</strong></summary>
+
+Check **Recommended → LAVD CPU Scheduler** and apply. The installer migrates its earlier standalone service to SteamOS Manager’s native scheduler selector, enables the packaged `scx.service` at boot and supplies `--autopilot` in a service drop-in. An independently managed scheduler is preserved. Check the selection with `steamosctl get-cpu-scheduler` and the attached scheduler with `cat /sys/kernel/sched_ext/root/ops`. Unchecking LAVD removes the managed override and returns to stock scheduling.
 
 </details>
 
@@ -108,7 +123,6 @@ These start unchecked on a fresh install. The installer detects existing Decky a
 | --- | --- |
 | **Hostname** | Names the handheld `air1s` on the network and in Konsole. |
 | **Thrustmaster Wheels** | USB racing wheel force feedback through `hid-tmff2`. |
-| **LAVD CPU Scheduler** | Uses SteamOS’s native scheduler selection to run `scx_lavd` in autopilot mode. |
 | **Decky Loader** | Adds the Decky plugin menu to Quick Access. |
 | **CSS Loader** | Adds the Decky plugin for Gaming Mode themes. Requires Decky Loader. |
 | **Obsidian OLED Theme** | Sets Home, Recent Games, Library, Settings, and Quick Access backgrounds to black. Selects both CSS Loader and Decky Loader. |
@@ -134,13 +148,6 @@ Select **Hostname** in the installer to set the system name to `air1s` and prese
 Upstream supports the T300RS and T248 and lists several other models as experimental. The force-feedback module and both wheel initializers compiled against the tested Air 1S SteamOS kernel. Physical wheel operation on the handheld still needs verification. [Upstream compatibility and troubleshooting](https://github.com/Kimplul/hid-tmff2#readme)
 
 After a SteamOS update, the rebuild timer restores the modules for the running kernel. A new kernel needs internet access and matching Valve headers. If the wheel was connected during recovery, reboot with it unplugged, then reconnect. Check recovery with `journalctl -u ayaneo-air1s-wheel-rebuild.service -b`.
-
-</details>
-
-<details>
-<summary><strong>Enable LAVD and verify the active scheduler</strong></summary>
-
-Check **Optional → LAVD CPU Scheduler** and apply. The installer migrates its earlier standalone service to SteamOS Manager’s native scheduler selector, enables the packaged `scx.service` at boot and supplies `--autopilot` in a service drop-in. An independently managed scheduler is preserved. Check the selection with `steamosctl get-cpu-scheduler` and the attached scheduler with `cat /sys/kernel/sched_ext/root/ops`. Unchecking LAVD removes the managed override and returns to stock scheduling.
 
 </details>
 

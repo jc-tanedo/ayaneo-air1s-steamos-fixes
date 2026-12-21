@@ -95,9 +95,11 @@ remove_led() {
     remove_unit "$led_timer"
     remove_unit ayaneo-air1s-led-rebuild.service
     remove_unit "$led_service"
-    if [[ -r /sys/module/ayaneo_leds/version && -e $led_device/charging_priority ]] &&
-       [[ $(cat /sys/module/ayaneo_leds/version) == *-air1s-charge ]]; then
-        sudo -n rmmod ayaneo_leds
+    if [[ -r /sys/module/ayaneo_leds/version && -e $led_device/charging_priority ]]; then
+        case $(cat /sys/module/ayaneo_leds/version) in
+            *-air1s-charge|0.2.2-air1s-sleep-trial|0.2.3-air1s-handoff-trial)
+                sudo -n rmmod ayaneo_leds ;;
+        esac
     fi
     sudo -n rm -f -- "$keep_dir/64-ayaneo-air1s-led.conf"
     sudo -n rm -rf -- "$led_config"

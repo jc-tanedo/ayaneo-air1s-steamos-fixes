@@ -4,7 +4,7 @@ led_config=/etc/ayaneo-air1s-led
 led_source="$project/led"
 led_service=ayaneo-air1s-led.service
 led_timer=ayaneo-air1s-led-rebuild.timer
-led_description='Color, brightness, and charging indicator'
+led_description='Color, charging and sleep behavior'
 led_blocker=
 led_device=/sys/class/leds/go_s:rgb:joystick_rings
 
@@ -20,13 +20,16 @@ elif [[ ! -e $led_device/charging_priority ]] &&
 fi
 
 prepare_led() {
-    if ! matching_module "$led_config/ayaneo-leds-$kernel.ko" ayaneo_leds; then
+    local module="$led_config/ayaneo-leds-$kernel.ko"
+    if ! matching_module "$module" ayaneo_leds || ! modinfo -p "$module" | grep -q '^dark_sleep:'; then
         printf 'Building the joystick LED driver for %s.\n' "$kernel"
         bash "$project/scripts/build-module" "$work/ayaneo-leds.ko" "$led_source/driver" rgb
     fi
 }
 
 install_led() {
+    local parameter=/sys/module/ayaneo_leds/parameters/dark_sleep
+    local module="$led_config/ayaneo-leds-$kernel.ko"
     sudo -n install -d -m 0755 -- "$led_config/driver"
     sudo -n install -m 0644 -- "$led_source/driver/"* "$led_config/driver/"
     sudo -n install -m 0755 -- "$led_source/recover-led" "$project/scripts/build-module" \
@@ -35,11 +38,33 @@ install_led() {
     sudo -n install -m 0644 -- "$led_source/systemd/"* "$units/"
     sudo -n install -m 0644 -- "$led_source/config/64-ayaneo-air1s-led.conf" /etc/atomic-update.conf.d/
     if [[ -r $work/ayaneo-leds.ko ]]; then
-        sudo -n install -m 0644 -- "$work/ayaneo-leds.ko" "$led_config/ayaneo-leds-$kernel.ko"
+        if [[ -r $module && ! -e $parameter ]] && matching_module "$module" ayaneo_leds; then
+            sudo -n cp -- "$module" "$module.previous"
+        fi
+        sudo -n install -m 0644 -- "$work/ayaneo-leds.ko" "$module.new"
+        sudo -n mv -fT -- "$module.new" "$module"
+    fi
+    if [[ $led_sleep == dark ]]; then
+        sudo -n touch -- "$led_config/dark-sleep"
+    else
+        sudo -n rm -f -- "$led_config/dark-sleep"
     fi
     sudo -n systemctl daemon-reload
-    sudo -n systemctl enable --now "$led_service" "$led_timer"
+    sudo -n systemctl enable "$led_service"
+    if [[ -e $parameter ]]; then
+        sudo -n systemctl start "$led_service"
+    else
+        # Stopping the old monitor saves the current Gaming Mode colors before hot reload.
+        sudo -n systemctl restart "$led_service"
+    fi
+    sudo -n systemctl enable --now "$led_timer"
     systemctl is-active --quiet "$led_service"
     [[ -r $led_device/charging_priority ]]
-    printf '\nJoystick Lights installed. Open Steam → Settings → Customization in Gaming Mode.\n'
+    if [[ ! -r $parameter ]]; then
+        echo 'Sleep preference saved. Reboot to load the updated joystick LED driver.' >&2
+        return 0
+    fi
+    sudo -n "$led_config/recover-led" apply-sleep
+    sudo -n rm -f -- "$module.previous"
+    printf '\nJoystick Lights installed. Sleep lights: %s.\n' "$led_sleep"
 }
