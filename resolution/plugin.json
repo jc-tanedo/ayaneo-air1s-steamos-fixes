@@ -1,0 +1,10 @@
+{
+  "name": "Air 1S 540p",
+  "author": "AYANEO Air 1S SteamOS Fixes contributors",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["utility"],
+    "description": "Adds 960×540 to Steam's Maximum Game Resolution menus."
+  }
+}

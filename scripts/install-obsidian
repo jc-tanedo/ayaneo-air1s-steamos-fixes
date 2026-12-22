@@ -3,7 +3,6 @@ cssloader_description='Styles Gaming Mode · requires Decky Loader'
 obsidian_description='Black OLED backgrounds · requires CSS Loader'
 cssloader_blocker=
 obsidian_blocker=
-theme_reload=no
 cssloader_hash=99beaf1374af82408e6d056e0b0147e5fca544e1035fa7ab88419231697bc231
 cssloader_dir="$HOME/homebrew/plugins/SDH-CssLoader"
 theme_dir="$HOME/homebrew/themes/Obsidian"
@@ -58,7 +57,7 @@ install_cssloader() (
 remove_cssloader() {
     [[ -f $cssloader_receipt ]] || return 0
     sudo -n rm -rf -- "$cssloader_dir"
-    theme_reload=yes
+    decky_reload=yes
 }
 
 prepare_obsidian() {
@@ -74,10 +73,10 @@ prepare_obsidian() {
 install_obsidian() {
     cssloader_present || { echo 'CSS Loader is required for Obsidian.' >&2; return 1; }
     python3 "$project/obsidian/manage.py" install "$theme_dir" "$obsidian_state" "$work/Obsidian"
-    theme_reload=yes
+    decky_reload=yes
 }
 
 remove_obsidian() {
     python3 "$project/obsidian/manage.py" remove "$theme_dir" "$obsidian_state"
-    theme_reload=yes
+    decky_reload=yes
 }

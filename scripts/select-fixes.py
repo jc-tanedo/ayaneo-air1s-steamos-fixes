@@ -37,7 +37,7 @@ class Fix:
 
 
 # Prerequisites are also checked by the shell installer before Apply.
-REQUIRES = {"npu": ("decky",), "cssloader": ("decky",), "obsidian": ("cssloader",)}
+REQUIRES = {"resolution": ("decky",), "npu": ("decky",), "cssloader": ("decky",), "obsidian": ("cssloader",)}
 
 
 def toggle(row, by_key):

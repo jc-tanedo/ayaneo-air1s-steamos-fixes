@@ -117,7 +117,7 @@ Check **Recommended → LAVD CPU Scheduler** and apply. The installer migrates i
 
 ## Optional and experimental fixes
 
-These start unchecked on a fresh install. The installer detects existing Decky and CSS Loader installations and the Air 1S scaler plugin.
+These start unchecked on a fresh install. The installer detects existing Decky and CSS Loader installations, the Air 1S scaler plugin and its own 540p plugin.
 
 | Installer option | What it adds |
 | --- | --- |
@@ -126,6 +126,7 @@ These start unchecked on a fresh install. The installer detects existing Decky a
 | **Decky Loader** | Adds the Decky plugin menu to Quick Access. |
 | **CSS Loader** | Adds the Decky plugin for Gaming Mode themes. Requires Decky Loader. |
 | **Obsidian OLED Theme** | Sets Home, Recent Games, Library, Settings, and Quick Access backgrounds to black. Selects both CSS Loader and Decky Loader. |
+| **960x540 Game Resolution** | Adds 960×540 to both Maximum Game Resolution menus for exact 2× scaling on the 1080p screen. Requires Decky Loader. |
 | **NPU Autosuspend** | Lets the Phoenix NPU sleep between workloads. Works on its own or alongside NPU Scaling. Reboot after applying. |
 | **NPU Scaling** · Experimental | Adds Nearest and NPU-assisted FSR 1 for 720p SDR games. Currently offers little practical benefit over stock GPU scaling. Requires Decky Loader and a reboot. |
 
@@ -165,20 +166,35 @@ Uncheck **Obsidian OLED Theme** and apply to remove the installer’s rules and 
 <details>
 <summary><strong>Decky Loader ownership and release channels</strong></summary>
 
-Select **Optional → Decky Loader** to add the plugin menu to Quick Access. Selecting **Experimental → NPU Scaling** checks Decky automatically. Clearing NPU Scaling keeps Decky selected. Clearing Decky also clears NPU Scaling, CSS Loader, and Obsidian. Review the changes and choose **Apply selection**.
+Select **Optional → Decky Loader** to add the plugin menu to Quick Access. Selecting **960x540 Game Resolution**, **NPU Scaling** or **CSS Loader** checks Decky automatically. Clearing a plugin keeps Decky selected. Clearing Decky also clears 960x540 Game Resolution, NPU Scaling, CSS Loader and Obsidian. Review the changes and choose **Apply selection**.
 
 Highlight the checked **Decky Loader** row and use **← / →** to choose how Apply handles it.
 
 | Mode | What Apply does |
 | --- | --- |
 | **Install once** | Installs stable Decky on a handheld without it. Future installer runs treat it as external. |
-| **Keep external** | Uses the existing loader for NPU Scaling. Unchecking Decky or choosing **Uninstall all** keeps its executable, service, plugins and settings. This is the default for existing copies without an installer receipt. |
+| **Keep external** | Uses the existing loader for selected plugins. Unchecking Decky or choosing **Uninstall all** keeps the external loader, its settings and independently installed plugins. This installer removes its own deselected plugins. This is the default for existing copies without an installer receipt. |
 | **Manage stable** | Installs or updates to the latest stable Decky release. This is the default for a new Decky installation. |
 | **Manage prerelease** | Follows Decky’s preview channel, including stable releases published on that channel. |
 
 Choosing a managed mode for an external copy hands its updates and removal to this installer. Each Apply checks GitHub for the selected channel. If the installed release matches, Decky keeps running. Switching back to stable can install an earlier stable version.
 
 To hand management back, leave Decky checked, choose **Keep external**, and apply. To remove a managed loader, uncheck **Decky Loader** and apply. Your plugins and settings stay in `~/homebrew`.
+
+</details>
+
+<details>
+<summary><strong>960×540 and 2× integer scaling</strong></summary>
+
+1. In Desktop Mode, select **Optional → 960x540 Game Resolution** and **Apply selection**. This installs the bundled **Air 1S 540p** Decky plugin. It needs neither CSS Loader nor NPU Scaling.
+2. In Gaming Mode, open a game’s **Properties → General → Maximum Game Resolution**. Choose **960x540** between 1024x576 and 800x450. Enable the internal display override if Steam shows that checkbox. To set the default for all games, use **Steam → Settings → Display → Maximum Game Resolution** instead.
+3. Launch or restart the game. If the game offers its own resolution setting, choose 960×540 there too. In **Quick Access → Performance**, use a per-game profile and choose **Scaling Mode → Integer** and **Scaling Filter → Pixel**.
+
+Each 540p pixel fills a 2×2 block on the Air 1S display. Steam sets a maximum, so individual games may still use a different resolution. We verified a 960×540 game window and 1920×1080 output in *Castlevania: Belmont’s Curse*.
+
+The plugin only adds a menu choice. It leaves resolution and scaling settings under your control. If the choice disappears after a Steam update, check that Decky is running and **Air 1S 540p** is enabled, then reopen the menu. Changes to Steam’s dropdown can require a plugin update.
+
+**Removal.** Switch any games or global settings you want to reset back to **Default**. Uncheck **960x540 Game Resolution** and apply. Steam retains saved overrides and can still show 960x540 for a game that already uses it.
 
 </details>
 
@@ -322,6 +338,7 @@ sudo journalctl -b -u ayaneo-air1s-led.service -u ayaneo-air1s-led-rebuild.servi
 | Hostname | Updates `/etc/hostname` through systemd's `hostnamectl`. |
 | Thrustmaster Wheels | Keeps pinned source and a per-kernel build cache in `/etc/ayaneo-air1s-wheel/`. Installs three modules in the kernel’s `updates/ayaneo-air1s-wheel/` directory, a wheel-specific hidraw access rule, module-loading rules, and a rebuild timer. The worker temporarily unlocks the OS image when needed and restores its read-only setting. |
 | LAVD CPU Scheduler | Uses SteamOS Manager and an autopilot drop-in for the distribution’s `scx.service`. Preserves the drop-in and boot enablement across OS updates. |
+| 960x540 Game Resolution | Installs a frontend-only Decky plugin in `~/homebrew/plugins/air1s-540p/`. It extends the dropdown in memory and leaves Steam’s files untouched. |
 | NPU Autosuspend and NPU Scaling | Share `/etc/ayaneo-air1s-npu/`, `ayaneo-air1s-npu.service` and the update rule `68-ayaneo-air1s-npu.conf`. When needed, the service manages `custom.cfg` and `ayaneo-air1s-npu.env` under `/efi/EFI/steamos/` on the active image. It leaves Valve’s `grub.cfg` intact. |
 | System-level fixes | Register their files for preservation under `/etc/atomic-update.conf.d/`. Audio and TDP Controls cache compiled modules by kernel under `/home/.steamos/`. Audio recovery restores read-only mode after updating the system image if it was enabled beforehand. |
 
@@ -344,6 +361,7 @@ For handheld efficiency measurements and the status of features outside the inst
 - **LAVD CPU Scheduler** uses the sched-ext project’s LAVD scheduler and the Linux kernel’s extensible scheduler class. [LAVD upstream](https://github.com/sched-ext/scx/tree/main/scheds/rust/scx_lavd) · [Linux sched_ext](https://docs.kernel.org/scheduler/sched-ext.html)
 - **Thrustmaster Wheels** uses Kimplul and contributors’ force-feedback driver, its HID and USB wheel initializers, and its Steam Deck hidraw access rules. [Pinned hid-tmff2 source](https://github.com/Kimplul/hid-tmff2/tree/de19c2c3a18e9d1d3dc4e89eae13d8413e3353d2) · [Pinned hid-tminit source](https://github.com/Kimplul/hid-tminit/tree/8c4547288a6c182ed4ff131e36f710f11a76c4a9)
 - **Obsidian OLED Theme** builds on EMERALD0874’s MIT-licensed Obsidian v4.2. DeckThemes distributes the theme and maintains CSS Loader, and the Decky Plugin Store distributes the plugin. The Air 1S rules adapt the theme to the tested Steam build. [Obsidian source revision](https://github.com/EMERALD0874/Steam-Deck-Themes/tree/8cd3e3c) · [Obsidian on DeckThemes](https://deckthemes.com/themes/view?themeId=f16cf40d-7ccc-4981-95bf-77b28e8d101e) · [CSS Loader](https://github.com/DeckThemes/SDH-CssLoader) · [Decky Plugin Store](https://plugins.deckbrew.xyz/)
+- **960x540 Game Resolution** uses SteamDeckHomebrew’s [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader), [Decky UI library](https://github.com/SteamDeckHomebrew/decky-frontend-lib) and [plugin format](https://github.com/SteamDeckHomebrew/decky-plugin-template). Valve’s Steam client handles the override and [Gamescope](https://github.com/ValveSoftware/gamescope) performs integer scaling.
 - **NPU Autosuspend** uses AMD's Linux XDNA driver, Linux PCI runtime power management and GNU GRUB's environment block for the next boot. [AMD XDNA power management](https://github.com/torvalds/linux/blob/master/drivers/accel/amdxdna/amdxdna_pm.c) · [Linux PCI power management](https://docs.kernel.org/power/pci.html) · [GNU GRUB manual](https://www.gnu.org/software/grub/manual/grub/grub.html)
 
 - **Decky Loader and NPU Scaling** use the SteamDeckHomebrew stable installer and plugin tools, Valve’s Gamescope, AMD FidelityFX FSR 1, and the AMD/Xilinx XDNA and XRT stack. [Decky installer](https://github.com/SteamDeckHomebrew/decky-installer) · [Scaler credits and pinned sources](experiments/npu-scaler/README.md#credits)

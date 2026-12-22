@@ -15,6 +15,7 @@ declare -A evidence=(
     [decky]="$units/$decky_unit"
     [cssloader]="$cssloader_receipt"
     [obsidian]="$obsidian_state"
+    [resolution]="$resolution_receipt"
     [npu_auto]="$npu_config/autosuspend"
     [npu]="$npu_plugin/.air1s-npu-trial"
     [lavd]="$lavd_drop"

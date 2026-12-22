@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-2.0-only
+resolution_description='Adds 960x540 to Maximum Game Resolution for 2× integer scaling. Requires Decky Loader.'
+resolution_blocker=
+resolution_dir="$HOME/homebrew/plugins/air1s-540p"
+resolution_receipt="$resolution_dir/.ayaneo-air1s-540p"
+
+resolution_owned() {
+    [[ -d $resolution_dir && ! -L $resolution_dir && -f $resolution_receipt &&
+       ! -L $resolution_receipt && $(<"$resolution_receipt") == air1s-540p ]]
+}
+
+resolution_available() {
+    local manifest
+    if [[ -e $resolution_dir || -L $resolution_dir ]]; then
+        resolution_owned || return 1
+    fi
+    for manifest in "$HOME"/homebrew/plugins/*/plugin.json; do
+        [[ -f $manifest && $manifest != "$resolution_dir/plugin.json" ]] || continue
+        if jq -e '.name == "Air 1S 540p"' "$manifest" >/dev/null 2>&1; then return 1; fi
+    done
+    return 0
+}
+
+if ! resolution_available; then
+    resolution_blocker='Another installation occupies the Air 1S 540p plugin name or directory.'
+fi
+
+install_resolution() {
+    local src="$project/resolution" dir="$resolution_dir"
+    resolution_available || { echo 'Air 1S 540p plugin conflict. Leaving it untouched.' >&2; return 1; }
+    if resolution_owned && cmp -s "$src/index.js" "$dir/dist/index.js" &&
+       cmp -s "$src/plugin.json" "$dir/plugin.json" && cmp -s "$src/package.json" "$dir/package.json"; then
+        return 0
+    fi
+
+    # Publish only a complete plugin. Keep the staging directory on the same
+    # filesystem and its manifest out of Decky's top-level plugin scan.
+    (
+        set -e
+        if [[ ! -d ${dir%/*} ]]; then sudo -n install -d -m 0755 -- "${dir%/*}"; fi
+        stage=$(sudo -n mktemp -d -- "${dir%/*}/.air1s-540p.XXXXXXXX")
+        trap 'sudo -n rm -rf -- "$stage"' EXIT
+        sudo -n install -d -m 0755 -- "$stage/plugin/dist"
+        sudo -n install -m 0644 -- "$src/index.js" "$stage/plugin/dist/index.js"
+        sudo -n install -m 0644 -- "$src"/{plugin,package}.json "$stage/plugin/"
+        printf '%s\n' air1s-540p | sudo -n install -m 0644 /dev/stdin "$stage/plugin/${resolution_receipt##*/}"
+        if resolution_owned; then
+            sudo -n mv --exchange -T -- "$stage/plugin" "$dir"
+        else
+            sudo -n mv -T --update=none-fail -- "$stage/plugin" "$dir"
+        fi
+    )
+    decky_reload=yes
+}
+
+remove_resolution() {
+    resolution_owned || { echo 'Keeping the unrecognized Air 1S 540p directory.' >&2; return 1; }
+    sudo -n rm -rf -- "$resolution_dir"
+    decky_reload=yes
+}

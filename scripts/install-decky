@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-decky_description='Gaming Mode plugin loader · used by CSS Loader and NPU Scaling'
+decky_description='Gaming Mode plugins · required for 960x540, CSS Loader and NPU Scaling'
 decky_blocker=
 decky_unit=plugin_loader.service
+decky_reload=no
 decky_binary="$HOME/homebrew/services/PluginLoader"
 
 # Keep the receipt with this loader. The upstream installer replaces the
