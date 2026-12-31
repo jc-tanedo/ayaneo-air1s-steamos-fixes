@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Select the desired Air 1S fixes and write their IDs to file descriptor 3."""
+"""Select the desired handheld fixes and write their IDs to file descriptor 3."""
 
 import argparse
 import curses
@@ -115,7 +115,7 @@ def palette():
     return styles
 
 
-def render(screen, rows, focus, offset, message, styles):
+def render(screen, rows, focus, offset, message, styles, device_name="AYANEO Air 1S"):
     height, width = screen.getmaxyx()
     margin = 2 if width >= 64 else 1
     span = width - margin * 2
@@ -134,7 +134,7 @@ def render(screen, rows, focus, offset, message, styles):
     counts = f"{selected} selected"
     if adds or removes:
         counts += f"  +{adds} −{removes}"
-    title = "AYANEO Air 1S"
+    title = device_name
     if span >= 58:
         title += "  /  SteamOS fixes"
     draw(0, 0, title, "positive", bold=True)
@@ -270,7 +270,7 @@ def render(screen, rows, focus, offset, message, styles):
     return offset, True
 
 
-def select(screen, rows, message, initial_focus=""):
+def select(screen, rows, message, initial_focus="", device_name="AYANEO Air 1S"):
     styles = palette()
     try:
         curses.curs_set(0)
@@ -282,7 +282,7 @@ def select(screen, rows, message, initial_focus=""):
     focus = next((i for i, row in enumerate(rows) if row.key == initial_focus), 0)
     offset = 0
     while True:
-        offset, usable = render(screen, rows, focus, offset, message, styles)
+        offset, usable = render(screen, rows, focus, offset, message, styles, device_name)
         screen.refresh()
         key = screen.getch()
         if key in (27, ord("q")):
@@ -332,6 +332,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--focus", default="")
     parser.add_argument("--message", default="")
+    parser.add_argument("--device-name", default="AYANEO Air 1S")
     parser.add_argument("--led-sleep", choices=("firmware", "dark"), default="firmware")
     parser.add_argument("--decky-mode", choices=("external", "once", "stable", "prerelease"))
     parser.add_argument("--row", action="append", nargs=6, required=True)
@@ -344,7 +345,7 @@ def main():
         if row.key == "decky":
             row.decky_mode = args.decky_mode or ("external" if row.external else "stable")
     try:
-        chosen = curses.wrapper(select, rows, args.message, args.focus)
+        chosen = curses.wrapper(select, rows, args.message, args.focus, args.device_name)
     except KeyboardInterrupt:
         return 1
     except curses.error as error:

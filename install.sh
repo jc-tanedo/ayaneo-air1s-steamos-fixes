@@ -5,15 +5,24 @@ set -euo pipefail
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 kernel=$(uname -r)
 units=/etc/systemd/system
+source "$project/scripts/device-profile"
+
+if ! detect_device_profile "$(cat /sys/class/dmi/id/sys_vendor)" "$(cat /sys/class/dmi/id/product_name)" ||
+   ! command -v steamos-readonly >/dev/null; then
+    printf 'This installer requires SteamOS on an AYANEO Air 1S or ROG Xbox Ally X RC73XA.\n' >&2
+    exit 1
+fi
+if [[ ${1:-} == --list-fixes && $# == 1 ]]; then
+    printf '%s\n' "$device_name"
+    device_fixes
+    exit 0
+elif (( $# )); then
+    printf 'Usage: bash install.sh [--list-fixes]\n' >&2
+    exit 2
+fi
 
 if (( EUID == 0 )); then
     printf 'Run bash install.sh from your normal SteamOS Konsole session.\n' >&2
-    exit 1
-fi
-if [[ $(cat /sys/class/dmi/id/sys_vendor) != AYANEO ||
-      $(cat /sys/class/dmi/id/product_name) != 'AIR 1S' ]] ||
-   ! command -v steamos-readonly >/dev/null; then
-    printf 'This installer requires SteamOS on an AYANEO Air 1S.\n' >&2
     exit 1
 fi
 if [[ ! -t 0 || ! -t 2 ]] || ! python3 -c 'import curses' >/dev/null 2>&1; then
@@ -65,7 +74,7 @@ source "$project/scripts/manage-fixes"
 
 # SteamOS runs this UI as the deck user. Avoid applying two stale selections.
 exec 9>"${XDG_RUNTIME_DIR:?Open Konsole in a SteamOS session}/ayaneo-air1s-installer.lock"
-flock -n 9 || { printf 'Another Air 1S installer is open.\n' >&2; exit 1; }
+flock -n 9 || { printf 'Another handheld fixes installer is open.\n' >&2; exit 1; }
 
 hostname_description="Set the system hostname to air1s"
 hostname_blocker=
@@ -89,11 +98,13 @@ declare -A labels=(
     [health]='Battery & Sleep Monitor'
 )
 declare -A groups=([hostname]=Optional [wheel]=Optional [decky]=Optional [cssloader]=Optional [obsidian]=Optional [resolution]=Optional [npu_auto]=Optional [npu]=Experimental [health]=Debug)
+if [[ $device_profile == xbox-ally-x ]]; then groups[lavd]=Optional; fi
 declare -A installed remove refresh
 fresh=1
 [[ ! -d $history ]] || fresh=0
 for fix in "${fixes[@]}"; do
     installed[$fix]=OFF
+    device_supports_fix "$fix" || continue
     if [[ -f ${evidence[$fix]} || ( $fix == lavd && -f $units/$lavd_service ) ||
           ( $fix == npu && ( -f $npu_drop || -f $npu_config/scaling ) ) ||
           ( $fix == decky && ( -f $decky_binary || -f $decky_receipt ) ) ]]; then
@@ -119,6 +130,7 @@ for fix in "${fixes[@]}"; do
     state=${installed[$fix]}
     if [[ $state == EXTERNAL ]]; then state=ON; fi
     if (( fresh )) && [[ ${groups[$fix]:-Recommended} == Recommended ]]; then state=ON; fi
+    if ! device_supports_fix "$fix"; then state=OFF; fi
     printf -v "${fix}_selected" '%s' "$state"
 done
 # An orphaned external plugin alone should not request a new loader.
@@ -128,8 +140,9 @@ if [[ $cssloader_selected == ON || $resolution_selected == ON || $npu_selected =
 menu_focus=''
 menu_message=''
 while true; do
-    menu_args=(--message "$menu_message" --focus "$menu_focus")
+    menu_args=(--message "$menu_message" --focus "$menu_focus" --device-name "$device_name")
     for fix in "${fixes[@]}"; do
+        device_supports_fix "$fix" || continue
         description="${fix}_description"
         selected_flag="${fix}_selected"
         group=${groups[$fix]:-Recommended}
@@ -159,6 +172,7 @@ while true; do
                 continue ;;
         esac
         [[ -n ${labels[$fix]:-} ]] || exit 1
+        device_supports_fix "$fix" || { printf 'Unsupported fix for %s: %s\n' "$device_name" "$fix" >&2; exit 1; }
         printf -v "${fix}_selected" '%s' ON
         blocker="${fix}_blocker"
         if [[ -z $menu_message && -n ${!blocker} && ${installed[$fix]} == OFF ]]; then
@@ -190,6 +204,11 @@ while true; do
 done
 
 for fix in "${fixes[@]}"; do
+    if ! device_supports_fix "$fix"; then
+        refresh[$fix]=OFF
+        remove[$fix]=OFF
+        continue
+    fi
     flag="${fix}_selected"
     blocker="${fix}_blocker"
     refresh[$fix]=${!flag}

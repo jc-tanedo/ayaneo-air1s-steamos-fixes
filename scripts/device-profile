@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Explicit device allowlists; never infer EC or NPU compatibility from the CPU.
+detect_device_profile() {
+    device_profile=unsupported
+    device_name='Unsupported device'
+    case "$1:$2" in
+        'AYANEO:AIR 1S')
+            device_profile=air1s
+            device_name='AYANEO Air 1S' ;;
+        'ASUSTeK COMPUTER INC.:ROG Xbox Ally X RC73XA_RC73XA')
+            device_profile=xbox-ally-x
+            device_name='ROG Xbox Ally X' ;;
+        *) return 1 ;;
+    esac
+}
+
+device_supports_fix() {
+    case "$device_profile:$1" in
+        air1s:audio|air1s:tdp|air1s:battery|air1s:gyro|air1s:buttons|air1s:led|air1s:hostname|air1s:npu_auto|air1s:npu)
+            return 0 ;;
+        air1s:lavd|air1s:wheel|air1s:decky|air1s:cssloader|air1s:obsidian|air1s:resolution|air1s:health|\
+        xbox-ally-x:lavd|xbox-ally-x:wheel|xbox-ally-x:decky|xbox-ally-x:cssloader|xbox-ally-x:obsidian|xbox-ally-x:resolution|xbox-ally-x:health)
+            return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+device_fixes() {
+    local fix
+    for fix in audio tdp battery gyro buttons led lavd hostname wheel decky cssloader obsidian resolution npu_auto npu health; do
+        if device_supports_fix "$fix"; then printf '%s\n' "$fix"; fi
+    done
+}

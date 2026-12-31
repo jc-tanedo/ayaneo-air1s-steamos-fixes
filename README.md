@@ -1,10 +1,88 @@
-<h1 align="center">AYANEO Air 1S · SteamOS Fixes</h1>
-<p align="center">Built-in speakers, motion aiming, joystick lighting, and native power controls for Gaming Mode.</p>
-<p align="center"><strong>Tested on the Ryzen 7 7840U Air 1S with SteamOS 3.9.8</strong></p>
+<h1 align="center">Handheld SteamOS Fixes · AYANEO Air 1S &amp; Xbox Ally X</h1>
+<p align="center">Device-specific fixes and optional Gaming Mode tools.</p>
+<p align="center"><strong>AYANEO Air 1S: tested fixes · ROG Xbox Ally X: experimental shared-feature support</strong></p>
+
+## Device support
+
+**Xbox Ally X support is experimental.** Device detection and the read-only
+feature list were verified on an RC73XA running SteamOS 3.10.3. The shared
+installers are enabled for testing; this does not mean their installation,
+kernel-update recovery or physical wheel operation has been validated on this
+device. The original hardware fixes were tested on a Ryzen 7 7840U Air 1S with
+SteamOS 3.9.x, as documented in their sections below.
+
+The installer detects the device and offers only its applicable options. Xbox
+Ally X support is an initial installer profile for the observed ASUS DMI model
+`ROG Xbox Ally X RC73XA_RC73XA`; it does not enable the original ROG Ally X or
+other ASUS models. Driver installation on the Xbox Ally X still needs validation.
+
+### Available to test on the Xbox Ally X
+
+| Option | Support and limits |
+| --- | --- |
+| **Thrustmaster Wheels** | Reuses the pinned `hid-tmff2` driver sources, matching-kernel builds and rebuild timer. It is a USB wheel driver rather than an AIR 1S hardware fix. Existing independent module installations block replacement. Building on the Ally kernel and testing force feedback with a physical wheel remain unverified. |
+| **Decky Loader** | Existing external installations are detected. Leave **Keep external** selected to retain their current management. Selecting a managed mode explicitly hands updates and removal to this installer. |
+| **CSS Loader / Obsidian theme** | Optional Decky theme support. External CSS Loader ownership is preserved. Obsidian is a visual preference and does not require an OLED panel; its Steam UI rules may need updates for newer clients. |
+| **960×540 Game Resolution** | Adds a resolution-menu choice for 2× integer scaling on the Ally's 1920×1080 panel. Requires Decky; does not enable scaling or change game resolutions automatically. The plugin retains the historical **Air 1S 540p** name. |
+| **LAVD CPU Scheduler** | Optional rather than recommended by default. The inspected Ally already runs LAVD 1.1.4 with `--pinned-slice-us 500 --dd-max-wait-us 0`. Its independently managed `scx.service` blocks the installer's `--autopilot` override. Leave the existing setup in place. |
+| **Battery & Sleep Monitor** | Optional local diagnostics using battery, kernel and session information. Does not change charging or suspend policy. AIR 1S-specific sensor values can be absent on ASUS hardware. |
+
+### Excluded on the Xbox Ally X
+
+| AIR 1S option | Why it is not offered |
+| --- | --- |
+| **Audio** | Targets the AIR 1S Awinic amplifier, Realtek routing and AYANEO firmware, not the Ally's audio hardware. No AYANEO firmware download is needed on the Ally. |
+| **TDP Controls** | The driver and bridge target the Ryzen 7 7840U with AIR 1S limits. They must not be reused for the AI Z2 Extreme. The queried SteamOS TDP interface was unavailable on the inspected Ally; adding an ASUS backend is separate work. |
+| **Battery Charging Limit** | The AIR 1S service emulates a limit using charge inhibition. The inspected Ally already exposes a native charge threshold, set to 90%, so the service is unnecessary. |
+| **Gyro Controls / Controller Buttons** | Applies AIR 1S InputPlumber backports and device mappings. These do not describe the ASUS controller. |
+| **Joystick Lights** | Uses the AYANEO controller/lighting driver and firmware behavior. It is not an ASUS lighting backend. |
+| **Hostname** | This option sets the name to `air1s`. The Ally's existing hostname is retained. |
+| **NPU Autosuspend / NPU Scaling** | Phoenix-specific boot handling and compiled workloads are not portable to Strix by removing a device guard. Support is deferred; details below. |
+
+On the Xbox Ally X, optional tweaks start unchecked unless detected as installed.
+Existing external Decky/CSS Loader installations keep their existing ownership
+rules. The project retains its historical `ayaneo-air1s-*` service paths and plugin
+names for shared tweaks; those names are installation identifiers, not device detection.
+
+For a read-only list that works over SSH without opening the menu:
+
+```bash
+bash install.sh --list-fixes
+```
+
+**NPU scaling is not portable just by allowing the new device.** The existing
+scaler builds Phoenix `NPU1Col1`/`NPU1Col3` workloads for PCI `1022:1502` and patches
+Gamescope `3.16.30.2-2`. The inspected Xbox Ally X has a Strix-family NPU
+(`1022:17f0`) and Gamescope `3.17.2-1`; its driver was not bound during inspection.
+A port needs Strix-compatible workloads, runtime/driver validation, a matching
+Gamescope patch, and frame-correctness and pacing tests. The Phoenix boot helper
+keeps its AIR 1S guard. Do not copy its IOMMU or direct-command workarounds to ASUS.
+This experiment implements nearest-neighbor and NPU-assisted **FSR 1** scaling;
+it does not accelerate FSR 4.1.2 Lite, MAKO or Lossless Scaling.
+
+Run the device-selection tests with `python3 scripts/test_device_profile.py`.
+
+### Running on the Xbox Ally X
+
+Use the same repository and installer; no device override flag is needed:
+
+```bash
+git clone https://github.com/jc-tanedo/ayaneo-air1s-steamos-fixes.git
+cd ayaneo-air1s-steamos-fixes
+bash install.sh --list-fixes
+bash install.sh
+```
+
+The interactive menu requires a terminal. Run it in Konsole, or from another
+computer using `ssh -t xax 'cd ~/ayaneo-air1s-steamos-fixes && bash install.sh'`.
+Run as the regular SteamOS user; Apply requests sudo when needed. Review the
+selection before applying. For a wheel-driver test, unplug the wheel first and
+reboot with it unplugged before reconnecting it. Consult the Thrustmaster section
+below for model compatibility and recovery logs.
 
 ## Contents
 
-[Install](#install) · [Gaming Mode controls](#gaming-mode-controls) · [Optional and experimental fixes](#optional-and-experimental-fixes) · [Debug monitor](#debug-monitor) · [Updates and removal](#updates-and-removal) · [Troubleshooting](#troubleshooting) · [Credits](#credits)
+[Device support](#device-support) · [Install](#install) · [Gaming Mode controls](#gaming-mode-controls) · [Optional and experimental fixes](#optional-and-experimental-fixes) · [Debug monitor](#debug-monitor) · [Updates and removal](#updates-and-removal) · [Troubleshooting](#troubleshooting) · [Credits](#credits)
 
 ## Install
 
@@ -15,7 +93,7 @@ git clone https://github.com/jc-tanedo/ayaneo-air1s-steamos-fixes.git
 cd ayaneo-air1s-steamos-fixes
 ```
 
-**2. Get the firmware if you want speaker audio.** The installer can reuse a verified copy already on your Air 1S. For a fresh install, extract the file from AYANEO’s driver package before continuing.
+**2. AIR 1S only: get the firmware if you want speaker audio.** Skip this step on the Xbox Ally X. The installer can reuse a verified copy already on your Air 1S. For a fresh install, extract the file from AYANEO’s driver package before continuing.
 
 <details>
 <summary><strong>Audio firmware download and extraction</strong></summary>
@@ -51,13 +129,13 @@ Each focused fix shows its description and keyboard controls. **Joystick Lights*
 Use <kbd>↑</kbd> / <kbd>↓</kbd> to move, <kbd>Enter</kbd> or <kbd>Space</kbd> to toggle, and <kbd>Tab</kbd> to reach **Apply selection**. <kbd>Esc</kbd> cancels.
 
 > [!IMPORTANT]
-> Review the checkboxes before applying. On a fresh install, the seven **Recommended** fixes start checked. Later runs preselect detected fixes. Apply installs or refreshes checked fixes and removes previously installed, utility-managed fixes you uncheck.
+> Review the checkboxes before applying. On a fresh AIR 1S install, the seven **Recommended** fixes start checked. The Xbox Ally X has no preselected new tweaks. Later runs preselect detected fixes. Apply installs or refreshes checked fixes and removes previously installed, utility-managed fixes you uncheck.
 
 **4. Return to Gaming Mode.** Reboot first if you installed Audio or changed either NPU option. The controller briefly reconnects when Gyro Controls or Controller Buttons are installed.
 
 ## Gaming Mode controls
 
-These are the seven **Recommended** fixes.
+These are the seven **Recommended** fixes for the **AYANEO Air 1S**. The Xbox Ally X uses the experimental selection described under [Device support](#device-support).
 
 | Fix | Where to use it |
 | --- | --- |
