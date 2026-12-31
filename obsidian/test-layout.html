@@ -1,10 +1,19 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Obsidian Recent Games layout regression</title>
+<style>
+/* The installed theme also paints the image group black, while Steam's
+   active hero layer uses multiply blending. Model the complete paint path. */
+body { margin: 0; }
+.Ii-H-52Dzjw-, .PNqI-7IfIqw-, .UEe4OXX8XVo- { width: 120px; height: 60px; }
+img { display: block; width: 120px; height: 60px; }
+.PNqI-7IfIqw- { background-color: var(--obsidian-recents-color, #000); }
+.UEe4OXX8XVo- { mix-blend-mode: multiply; }
+</style>
 <link rel="stylesheet" href="black.css">
 <div class="BasicUI">
   <div class="BigArtMode">
-    <div class="Ii-H-52Dzjw-"><div class="PNqI-7IfIqw-"><img id="hero" alt="Game hero artwork"></div></div>
+    <div class="Ii-H-52Dzjw-"><div class="PNqI-7IfIqw-"><div class="pkvzFzigwfA- UEe4OXX8XVo-"><img id="hero" alt="Game hero artwork" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='60'%3E%3Cpath fill='%230080ff' d='M0 0h120v60H0z'/%3E%3C/svg%3E"></div></div></div>
   </div>
   <div class="StandardMode">
     <div class="Ii-H-52Dzjw-"><div class="PNqI-7IfIqw-"><img id="decoration" alt="Decorative recent-game background"></div></div>
@@ -15,10 +24,11 @@
 window.addEventListener("load", () => {
   const actual = {
     hero: getComputedStyle(document.querySelector("#hero")).visibility,
+    heroBlend: getComputedStyle(document.querySelector("#hero").parentElement).mixBlendMode,
     decoration: getComputedStyle(document.querySelector("#decoration")).visibility,
     background: getComputedStyle(document.querySelector(".StandardMode .Ii-H-52Dzjw-")).backgroundColor,
   };
-  const ok = actual.hero === "visible" && actual.decoration === "hidden" && actual.background === "rgb(0, 0, 0)";
+  const ok = actual.hero === "visible" && actual.heroBlend === "normal" && actual.decoration === "hidden" && actual.background === "rgb(0, 0, 0)";
   document.querySelector("#result").textContent = (ok ? "PASS " : "FAIL ") + JSON.stringify(actual);
   document.documentElement.dataset.result = ok ? "pass" : "fail";
 });

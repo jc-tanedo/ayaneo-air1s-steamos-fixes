@@ -6,3 +6,10 @@
 .BasicUI .Ii-H-52Dzjw-:not(.BigArtMode *) > .PNqI-7IfIqw- {
   visibility: hidden !important;
 }
+
+/* Steam multiplies these hero layers against the image-group backdrop.
+   Obsidian makes that backdrop black, so visible images would still paint
+   entirely black. Preserve the artwork's colors in Big Art mode only. */
+.BasicUI .BigArtMode .PNqI-7IfIqw- > .pkvzFzigwfA- {
+  mix-blend-mode: normal !important;
+}
