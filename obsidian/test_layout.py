@@ -26,11 +26,14 @@ def main():
         with Image.open(screenshot) as image:
             image = image.convert("RGB")
             hero, standard = image.getpixel((20, 20)), image.getpixel((20, 80))
+            store_edge = image.getpixel((220, 190))
         if hero != (0, 128, 255):
             raise AssertionError(f"Hero artwork painted {hero}; expected its original blue color.")
         if standard != (0, 0, 0):
             raise AssertionError(f"Standard backdrop painted {standard}; expected black.")
-        print("PASS: Big Art retains artwork colors; standard backdrop stays black.")
+        if store_edge != (0, 0, 0):
+            raise AssertionError(f"Store banner leaked into the initial viewport: {store_edge}.")
+        print("PASS: Big Art retains artwork, Store banner stays below the viewport, and standard layout is preserved.")
 
 
 if __name__ == "__main__":
