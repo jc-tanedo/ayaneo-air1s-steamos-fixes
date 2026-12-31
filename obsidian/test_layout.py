@@ -27,8 +27,8 @@ def main():
             image = image.convert("RGB")
             hero, standard = image.getpixel((20, 20)), image.getpixel((20, 80))
             store_edge = image.getpixel((220, 190))
-        if hero != (0, 128, 255):
-            raise AssertionError(f"Hero artwork painted {hero}; expected its original blue color.")
+        if not (20 <= hero[0] <= 40 and 40 <= hero[1] <= 60 and 60 <= hero[2] <= 80):
+            raise AssertionError(f"Hero artwork painted {hero}; expected visible, darker, less saturated blue artwork.")
         if standard != (0, 0, 0):
             raise AssertionError(f"Standard backdrop painted {standard}; expected black.")
         if store_edge != (0, 0, 0):

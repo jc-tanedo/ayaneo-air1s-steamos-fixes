@@ -14,6 +14,12 @@
   mix-blend-mode: normal !important;
 }
 
+/* Tone down only the hero image, including both crossfade layers. Keep
+   capsule artwork, text, focus highlights and the Store banner unchanged. */
+.BasicUI .BigArtMode .PNqI-7IfIqw- > .pkvzFzigwfA- > img {
+  filter: brightness(0.5) contrast(1.1) saturate(0.3) !important;
+}
+
 /* The standard Home layout overlaps its tabs with the carousel by 45px.
    In Big Art this pulls the Store banner into the initial viewport. Keep
    the lower section in normal flow; Steam still scrolls to it on Down. */
