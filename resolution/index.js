@@ -55,13 +55,13 @@ export default function plugin() {
     const h = window.SP_REACT.createElement;
     const patch = installMenuHook(window.DFL);
     const guidance = patch
-        ? "Choose 960x540 under Maximum Game Resolution in Display settings or game Properties. For 2× scaling on the Air 1S, use Integer and Pixel in Performance."
+        ? "Choose 960x540 under Maximum Game Resolution in Display settings or game Properties. For 2× scaling on a 1920×1080 display, use Integer and Pixel in Performance."
         : "This Steam or Decky version does not expose the expected dropdown. Check for updates.";
 
     return {
         name: "Air 1S 540p",
-        title: h("span", null, "Air 1S 540p"),
-        icon: h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2 },
+        title: h("span", null, "540p Resolution"),
+        icon: h("svg", { width: "1em", height: "1em", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, "aria-hidden": true },
             h("rect", { x: 2, y: 4, width: 20, height: 16, rx: 2 }),
             h("path", { d: "M12 4v16M2 12h20" })),
         content: h("div", { style: { padding: "12px 16px", lineHeight: 1.5 } }, guidance),

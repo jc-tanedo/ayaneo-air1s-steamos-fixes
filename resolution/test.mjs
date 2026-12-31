@@ -72,3 +72,21 @@ test("incompatible Decky leaves Steam alone", () => {
     instance.onDismount();
     window.DFL = ui;
 });
+
+test("plugin icon fits a Decky slot and guidance works on either handheld", () => {
+    const createElement = window.SP_REACT.createElement;
+    window.SP_REACT.createElement = (type, props, ...children) => ({ type, props, children });
+    let instance;
+    try {
+        instance = plugin();
+        assert.equal(instance.icon.props.width, "1em", "SVG must not use the browser's oversized default width");
+        assert.equal(instance.icon.props.height, "1em", "SVG must fit the sidebar's text-sized icon slot");
+        const guidance = instance.content.children.join(" ");
+        assert.doesNotMatch(guidance, /Air\s*1S|AYANEO/i);
+        assert.match(guidance, /1080p|1920.?1080/);
+        assert.match(guidance, /Integer.*Pixel/);
+    } finally {
+        instance?.onDismount();
+        window.SP_REACT.createElement = createElement;
+    }
+});

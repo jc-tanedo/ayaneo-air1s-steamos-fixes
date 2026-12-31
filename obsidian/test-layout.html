@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Obsidian Recent Games layout regression</title>
+<link rel="stylesheet" href="black.css">
+<div class="BasicUI">
+  <div class="BigArtMode">
+    <div class="Ii-H-52Dzjw-"><div class="PNqI-7IfIqw-"><img id="hero" alt="Game hero artwork"></div></div>
+  </div>
+  <div class="StandardMode">
+    <div class="Ii-H-52Dzjw-"><div class="PNqI-7IfIqw-"><img id="decoration" alt="Decorative recent-game background"></div></div>
+  </div>
+</div>
+<pre id="result">Waiting for stylesheet</pre>
+<script>
+window.addEventListener("load", () => {
+  const actual = {
+    hero: getComputedStyle(document.querySelector("#hero")).visibility,
+    decoration: getComputedStyle(document.querySelector("#decoration")).visibility,
+    background: getComputedStyle(document.querySelector(".StandardMode .Ii-H-52Dzjw-")).backgroundColor,
+  };
+  const ok = actual.hero === "visible" && actual.decoration === "hidden" && actual.background === "rgb(0, 0, 0)";
+  document.querySelector("#result").textContent = (ok ? "PASS " : "FAIL ") + JSON.stringify(actual);
+  document.documentElement.dataset.result = ok ? "pass" : "fail";
+});
+</script>

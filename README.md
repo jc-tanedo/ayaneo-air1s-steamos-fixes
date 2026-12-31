@@ -23,7 +23,7 @@ other ASUS models. Driver installation on the Xbox Ally X still needs validation
 | **Thrustmaster Wheels** | Reuses the pinned `hid-tmff2` driver sources, matching-kernel builds and rebuild timer. It is a USB wheel driver rather than an AIR 1S hardware fix. Existing independent module installations block replacement. Building on the Ally kernel and testing force feedback with a physical wheel remain unverified. |
 | **Decky Loader** | Existing external installations are detected. Leave **Keep external** selected to retain their current management. Selecting a managed mode explicitly hands updates and removal to this installer. |
 | **CSS Loader / Obsidian theme** | Optional Decky theme support. External CSS Loader ownership is preserved. Obsidian is a visual preference and does not require an OLED panel; its Steam UI rules may need updates for newer clients. |
-| **960×540 Game Resolution** | Adds a resolution-menu choice for 2× integer scaling on the Ally's 1920×1080 panel. Requires Decky; does not enable scaling or change game resolutions automatically. The plugin retains the historical **Air 1S 540p** name. |
+| **960×540 Game Resolution** | Adds a resolution-menu choice for 2× integer scaling on the Ally's 1920×1080 panel. Requires Decky; does not enable scaling or change game resolutions automatically. Its panel is titled **540p Resolution**; the historical **Air 1S 540p** plugin identity is retained for updates and removal. |
 | **LAVD CPU Scheduler** | Optional rather than recommended by default. The inspected Ally already runs LAVD 1.1.4 with `--pinned-slice-us 500 --dd-max-wait-us 0`. Its independently managed `scx.service` blocks the installer's `--autopilot` override. Leave the existing setup in place. |
 | **Battery & Sleep Monitor** | Optional local diagnostics using battery, kernel and session information. Does not change charging or suspend policy. AIR 1S-specific sensor values can be absent on ASUS hardware. |
 
@@ -235,7 +235,7 @@ After a SteamOS update, the rebuild timer restores the modules for the running k
 
 Select **Optional → Obsidian OLED Theme** and apply. On a fresh install, this also installs CSS Loader 2.1.3 from the Decky Plugin Store and Obsidian v4.2 from DeckThemes. The installer verifies both downloads. Existing CSS Loader installations and Obsidian v4.2 themes can be reused.
 
-In Gaming Mode, open **Quick Access → Decky → CSS Loader → Obsidian**. Apply enables the theme and sets **Main Color** and **Recent Games Background** to **Black**. The compatibility rules were verified on Steam client build `1796769581` on the Air 1S. Game covers, focus highlights, and switch indicators retain their normal appearance. Later Steam builds may change the class names used by the theme.
+In Gaming Mode, open **Quick Access → Decky → CSS Loader → Obsidian**. Apply enables the theme and sets **Main Color** and **Recent Games Background** to **Black**. The standard layout's decorative backdrop is black; Steam's **Big Art** layout keeps its hero artwork visible. The original compatibility rules were verified on Steam client build `1796769581` on the Air 1S, and the Big Art visibility correction was checked on the Xbox Ally X. Game covers, focus highlights, and switch indicators retain their normal appearance. Later Steam builds may change the class names used by the theme. `obsidian/test-layout.html` is a standalone browser regression check for the standard and Big Art layouts.
 
 Uncheck **Obsidian OLED Theme** and apply to remove the installer’s rules and restore the previous color and activation choices. Removal preserves subsequent color choices, other theme edits, and an identical manually applied trial. A stock theme installed by this utility is removed if its files and settings still match the defaults after restoration. CSS Loader has its own checkbox. Unchecking it clears Obsidian and removes a utility-installed plugin on Apply. An externally installed plugin remains installed. Applying theme changes restarts Decky to reload the styles.
 
@@ -264,13 +264,13 @@ To hand management back, leave Decky checked, choose **Keep external**, and appl
 <details>
 <summary><strong>960×540 and 2× integer scaling</strong></summary>
 
-1. In Desktop Mode, select **Optional → 960x540 Game Resolution** and **Apply selection**. This installs the bundled **Air 1S 540p** Decky plugin. It needs neither CSS Loader nor NPU Scaling.
+1. In Desktop Mode, select **Optional → 960x540 Game Resolution** and **Apply selection**. This installs the bundled Decky plugin with the **540p Resolution** panel title. It needs neither CSS Loader nor NPU Scaling.
 2. In Gaming Mode, open a game’s **Properties → General → Maximum Game Resolution**. Choose **960x540** between 1024x576 and 800x450. Enable the internal display override if Steam shows that checkbox. To set the default for all games, use **Steam → Settings → Display → Maximum Game Resolution** instead.
 3. Launch or restart the game. If the game offers its own resolution setting, choose 960×540 there too. In **Quick Access → Performance**, use a per-game profile and choose **Scaling Mode → Integer** and **Scaling Filter → Pixel**.
 
 Each 540p pixel fills a 2×2 block on the Air 1S display. Steam sets a maximum, so individual games may still use a different resolution. We verified a 960×540 game window and 1920×1080 output in *Castlevania: Belmont’s Curse*.
 
-The plugin only adds a menu choice. It leaves resolution and scaling settings under your control. If the choice disappears after a Steam update, check that Decky is running and **Air 1S 540p** is enabled, then reopen the menu. Changes to Steam’s dropdown can require a plugin update.
+The plugin only adds a menu choice. It leaves resolution and scaling settings under your control. If the choice disappears after a Steam update, check that Decky is running and the plugin is enabled, then reopen the menu. Decky's plugin management list retains the internal name **Air 1S 540p**. Changes to Steam’s dropdown can require a plugin update.
 
 **Removal.** Switch any games or global settings you want to reset back to **Default**. Uncheck **960x540 Game Resolution** and apply. Steam retains saved overrides and can still show 960x540 for a game that already uses it.
 
